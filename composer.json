@@ -1,0 +1,14 @@
+{
+  "name": "vendor_name/StackCTL",
+  "description": "description",
+  "minimum-stability": "stable",
+  "license": "proprietary",
+  "authors": [
+    {
+      "name": "Agent0",
+      "email": "agent0@zeroctl.com"
+    }
+  ],
+  "require": {
+  }
+}
