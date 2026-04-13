@@ -1,0 +1,40 @@
+<svg width="320" height="100" viewBox="0 0 320 100" xmlns="http://www.w3.org/2000/svg">
+
+    <style>
+        .bracket { fill: #60a5fa; }
+        .stack-top { fill: #1e3a8a; }
+        .stack-mid { fill: #60a5fa; }
+        .stack-bot { fill: #93c5fd; }
+
+        @media (prefers-color-scheme: dark) {
+        .bracket { fill: #60a5fa; }
+        .stack-top { fill: #1e3a8a; }
+        .stack-mid { fill: #60a5fa; }
+        .stack-bot { fill: #93c5fd; }
+        }
+    </style>
+
+    <!-- Left Bracket -->
+    <text x="18" y="52"
+          font-size="28"
+          font-family="monospace"
+          class="bracket">
+        &lt;
+    </text>
+
+    <!-- Stack Icon -->
+    <g transform="translate(38,30)">
+        <rect x="0" y="0" width="28" height="6" rx="3" class="stack-top"/>
+        <rect x="3" y="8" width="22" height="6" rx="3" class="stack-mid"/>
+        <rect x="6" y="16" width="16" height="6" rx="3" class="stack-bot"/>
+    </g>
+
+    <!-- Right Bracket -->
+    <text x="63" y="52"
+          font-size="28"
+          font-family="monospace"
+          class="bracket">
+        /&gt;
+    </text>
+
+</svg>
