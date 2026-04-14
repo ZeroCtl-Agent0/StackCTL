@@ -65,6 +65,9 @@
       },
       "logging": {
         "monolog": "monolog/monolog"
+      },
+      "security": {
+        "totp": "robthree/twofactorauth (required for app/TOTP MFA)"
       }
     }
   }

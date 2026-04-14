@@ -21,6 +21,13 @@ $router->get('/reset', 'AuthController@showReset');
 $router->post('/reset', 'AuthController@resetPassword');
 
 /* Logged In User - Required Pages: */
+$router->middleware('auth', function () {
+    if (!is_auth()) {
+        header('Location: /login');
+        exit;
+    }
+});
+
 $router->group('auth', function ($router) {
 
     $router->get('/dashboard', 'DashboardController@index');
@@ -31,3 +38,14 @@ $router->group('auth', function ($router) {
     $router->post('/profile/password', 'ProfileController@updatePassword');
 
 });
+
+
+// [STACKCTL_ROUTES]
+$router->get('/privatepage', 'PrivatepageController@index')->middleware('auth');
+
+
+
+
+
+
+

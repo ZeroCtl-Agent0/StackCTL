@@ -137,6 +137,106 @@ CREATE TABLE email_verifications (
     INDEX (token)
 );
 
+-- ============================================================
+-- MULTI FACTOR AUTHENTICATION METHODS
+-- ============================================================
+--
+-- Purpose:
+--   Stores all MFA methods configured for a user.
+--
+-- Used When:
+--   - A user enables MFA
+--   - A user configures TOTP (authenticator app)
+--   - A user adds email or SMS as fallback MFA
+--
+-- Flow:
+--   1. User enables MFA
+--   2. A record is created here
+--   3. User must verify method (verified_at gets set)
+--   4. One method is marked as primary
+--   5. During login, primary method is used
+--
+-- Notes:
+--   - TOTP uses `secret`
+--   - Email/SMS may use `identifier`
+--   - Only ONE method should have is_primary = 1 per user
+--   - verified_at MUST be set before method is usable
+--   - is_enabled allows soft-disable without deletion
+--
+-- ============================================================
+
+CREATE TABLE mfa_methods (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    type VARCHAR(20) NOT NULL COMMENT 'totp | email | sms',
+    identifier VARCHAR(255) NULL COMMENT 'Email or phone if applicable',
+    secret VARCHAR(255) NULL COMMENT 'TOTP secret (base32)',
+    is_primary TINYINT(1) DEFAULT 0,
+    is_enabled TINYINT(1) DEFAULT 1,
+    verified_at DATETIME NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_mfa_user
+        FOREIGN KEY (user_id) REFERENCES users(id)
+            ON DELETE CASCADE,
+
+    INDEX idx_user_id (user_id),
+    INDEX idx_type (type)
+);
+
+-- ============================================================
+-- MULTI FACTOR AUTHENTICATION CHALLENGES
+-- ============================================================
+--
+-- Purpose:
+--   Stores temporary one-time codes for email/SMS MFA.
+--
+-- Used When:
+--   - User logs in and MFA method is email or SMS
+--   - A one-time code is generated and sent
+--
+-- NOT Used For:
+--   - TOTP (authenticator apps handle their own codes)
+--
+-- Flow:
+--   1. User logs in
+--   2. System generates a code
+--   3. Code is stored here with expiration
+--   4. Code is sent to user
+--   5. User submits code
+--   6. System validates:
+--        - code matches
+--        - not expired
+--        - not used
+--   7. used_at is set (prevents reuse)
+--
+-- Notes:
+--   - Codes should expire quickly (5 minutes recommended)
+--   - Codes MUST be single-use
+--   - Old records should be cleaned via cron
+--
+-- ============================================================
+
+CREATE TABLE mfa_challenges (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    method_id BIGINT NOT NULL,
+    code VARCHAR(10) NOT NULL,
+    expires_at DATETIME NOT NULL,
+    used_at DATETIME NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_challenge_user
+        FOREIGN KEY (user_id) REFERENCES users(id)
+            ON DELETE CASCADE,
+
+    CONSTRAINT fk_challenge_method
+        FOREIGN KEY (method_id) REFERENCES mfa_methods(id)
+            ON DELETE CASCADE,
+
+    INDEX idx_user_id (user_id),
+    INDEX idx_method_id (method_id),
+    INDEX idx_code (code)
+);
 
 -- ============================================================
 -- EXTENDING STACKCTL

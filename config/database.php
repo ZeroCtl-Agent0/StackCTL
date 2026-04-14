@@ -3,6 +3,6 @@
 return [
     'host' => '127.0.0.1',
     'dbname' => 'stackctl',
-    'user' => 'root',
+    'user' => 'testuser',
     'password' => '',
 ];

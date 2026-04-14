@@ -1,0 +1,653 @@
+#!/usr/bin/env php
+<?php
+
+if (php_sapi_name() !== 'cli') {
+    exit("CLI only.\n");
+}
+
+$argv = $_SERVER['argv'];
+$command = $argv[1] ?? 'help';
+
+// ------------------------------------------------------------
+// Command Router
+// ------------------------------------------------------------
+
+switch (true) {
+
+    case $command === 'help':
+        showHelp();
+        break;
+
+    case preg_match('/^create:(.+)$/', $command, $matches):
+        handleCreate($matches[1], array_slice($argv, 2));
+        break;
+
+    case preg_match('/^db:create$/', $command):
+        handleDbCreate($argv[2] ?? null);
+        break;
+
+    case $command === 'db:apply':
+        handleDbApply();
+        break;
+
+    case $command === 'db:status':
+        handleDbStatus();
+        break;
+
+    case $command === 'packages:status':
+        handlePackageStatus();
+        break;
+
+    case $command === 'packages:install':
+        handlePackageInstall();
+        break;
+
+    case preg_match('/^email:test$/', $command):
+        handleEmailTest(array_slice($argv, 2));
+        break;
+
+    case $command === 'email:config':
+        handleEmailConfig();
+        break;
+
+    default:
+        echo "Unknown command. Run: php stack help\n";
+        break;
+}
+
+// ------------------------------------------------------------
+// HELP
+// ------------------------------------------------------------
+
+function showHelp()
+{
+    echo "\n";
+    echo "🧠 StackCTL CLI\n";
+    echo "--------------------------------------------------\n";
+
+    echo "Scaffolding:\n";
+    echo "  php stack create:{name}\n";
+    echo "      Create controller, view, and route\n";
+    echo "      --auth   Protect route\n";
+    echo "      --table  Add sample table to view\n\n";
+
+    echo "Database:\n";
+    echo "  php stack db:create {name}\n";
+    echo "      Create a migration file\n\n";
+
+    echo "  php stack db:apply\n";
+    echo "      Run pending migrations\n\n";
+
+    echo "  php stack db:status\n";
+    echo "      Show migration status\n\n";
+
+    echo "Packages:\n";
+    echo "  php stack packages:status\n";
+    echo "      Show installed/missing packages\n\n";
+
+    echo "  php stack packages:install\n";
+    echo "      Install optional packages interactively\n\n";
+
+    echo "Email:\n";
+    echo "  php stack email:test -to=email@example.com\n";
+    echo "      Send a test email (prompts for config if missing)\n\n";
+    echo "  php stack email:config\n";
+    echo "      Review and update SMTP settings\n\n";
+
+    echo "--------------------------------------------------\n";
+    echo "StackCTL Framework\n";
+    echo "Created by Agent0\n";
+    echo "--------------------------------------------------\n\n";
+}
+
+// ------------------------------------------------------------
+// CREATE COMMAND
+// ------------------------------------------------------------
+
+function handleCreate($name, $options)
+{
+    $useAuth = in_array('--auth', $options);
+    $withTable = in_array('--table', $options);
+
+    $className = studlyCase($name) . 'Controller';
+    $readableTitle = readableTitle($name);
+
+    echo "Creating: $className...\n";
+
+    createController($className, $name, $readableTitle);
+    createView($name, $withTable);
+    addRoute($name, $className, $useAuth);
+
+    echo "Done.\n";
+}
+
+// ------------------------------------------------------------
+// DATABASE COMMANDS
+// ------------------------------------------------------------
+
+function handleDbCreate($name)
+{
+    if (!$name) {
+        echo "Usage: php stack db:create {name}\n";
+        return;
+    }
+
+    $dir = __DIR__ . '/../build/database';
+
+    if (!is_dir($dir)) {
+        mkdir($dir, 0777, true);
+    }
+
+    $files = glob($dir . '/*.php');
+    $next = count($files) + 1;
+    $prefix = str_pad($next, 3, '0', STR_PAD_LEFT);
+
+    $filename = "{$prefix}_{$name}.php";
+    $path = $dir . '/' . $filename;
+
+    $template = <<<PHP
+<?php
+
+return [
+    'up' => function (\$db) {
+
+        \$db->exec("
+            CREATE TABLE {$name} (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+
+                -- Add your columns here
+                name VARCHAR(255) NULL,
+
+                -- Timestamps
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            )
+        ");
+
+    },
+
+    'down' => function (\$db) {
+
+        \$db->exec("DROP TABLE {$name}");
+
+    }
+];
+
+PHP;
+
+    file_put_contents($path, $template);
+
+    echo "Created migration: {$filename}\n";
+}
+
+// ------------------------------------------------------------
+
+function handleDbApply()
+{
+    $db = getDb();
+
+    ensureMigrationTable($db);
+
+    $dir = __DIR__ . '/../build/database';
+    $files = glob($dir . '/*.php');
+
+    sort($files);
+
+    foreach ($files as $file) {
+
+        $name = basename($file);
+
+        if (migrationRan($db, $name)) {
+            continue;
+        }
+
+        echo "Running: $name...\n";
+
+        $migration = require $file;
+
+        $migration['up']($db);
+
+        markMigration($db, $name);
+    }
+
+    echo "Done.\n";
+}
+
+// ------------------------------------------------------------
+
+function handleDbStatus()
+{
+    $db = getDb();
+
+    ensureMigrationTable($db);
+
+    $dir = __DIR__ . '/../build/database';
+    $files = glob($dir . '/*.php');
+
+    sort($files);
+
+    foreach ($files as $file) {
+        $name = basename($file);
+
+        $status = migrationRan($db, $name) ? '[✔]' : '[ ]';
+
+        echo "$status $name\n";
+    }
+}
+
+// ------------------------------------------------------------
+// DB HELPERS
+// ------------------------------------------------------------
+
+function getDb()
+{
+    require __DIR__ . '/../bootstrap/app.php';
+    return \Core\App::get('db');
+}
+
+function ensureMigrationTable($db)
+{
+    $db->exec("
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            migration VARCHAR(255),
+            run_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    ");
+}
+
+function migrationRan($db, $name)
+{
+    $stmt = $db->prepare("SELECT COUNT(*) FROM schema_migrations WHERE migration = ?");
+    $stmt->execute([$name]);
+
+    return $stmt->fetchColumn() > 0;
+}
+
+function markMigration($db, $name)
+{
+    $stmt = $db->prepare("INSERT INTO schema_migrations (migration) VALUES (?)");
+    $stmt->execute([$name]);
+}
+
+// ------------------------------------------------------------
+// GENERATORS
+// ------------------------------------------------------------
+
+function createController($className, $name, $readableTitle)
+{
+    $path = __DIR__ . '/../app/Controllers/' . $className . '.php';
+
+    if (file_exists($path)) {
+        echo "⚠️ Controller exists\n";
+        return;
+    }
+
+    $template = <<<PHP
+<?php
+
+namespace Controllers;
+
+class {$className} extends BaseController
+{
+    public function index()
+    {
+        return \$this->view('app.{$name}', [
+            'title' => '{$readableTitle}'
+        ], 'layouts.app');
+    }
+}
+
+PHP;
+
+    file_put_contents($path, $template);
+}
+
+function createView($name, $withTable)
+{
+    $path = __DIR__ . '/../resources/views/app/' . $name . '.php';
+
+    if (file_exists($path)) {
+        echo "⚠️ View exists\n";
+        return;
+    }
+
+    $table = $withTable ? "<p>Table placeholder</p>" : "";
+
+    file_put_contents($path, "<h1>{$name}</h1>\n{$table}");
+}
+
+function addRoute($name, $className, $useAuth)
+{
+    $file = __DIR__ . '/../routes/web.php';
+
+    $route = "\$router->get('/{$name}', '{$className}@index')";
+
+    if ($useAuth) {
+        $route .= "->middleware('auth')";
+    }
+
+    $route .= ";\n";
+
+    $content = file_get_contents($file);
+
+    if (strpos($content, $route) !== false) {
+        return;
+    }
+
+    $content = str_replace(
+        '// [STACKCTL_ROUTES]',
+        "// [STACKCTL_ROUTES]\n" . $route,
+        $content
+    );
+
+    file_put_contents($file, $content);
+}
+
+// ------------------------------------------------------------
+// COMPOSER COMMANDS
+// ------------------------------------------------------------
+function handlePackageStatus()
+{
+    $packages = require __DIR__ . '/../config/packages.php';
+
+    echo "\nPackage Status\n";
+    echo "--------------------------------------------------\n";
+
+    foreach ($packages as $key => $info) {
+
+        $package = $info['package'];
+
+        exec("composer show $package 2>&1", $output, $result);
+
+        $status = $result === 0 ? '[✔ Installed]' : '[ ] Missing';
+
+        echo "{$status} {$package}\n";
+        echo "   → {$info['description']}\n\n";
+    }
+
+    echo "--------------------------------------------------\n\n";
+}
+
+function handlePackageInstall()
+{
+    $packages = require __DIR__ . '/../config/packages.php';
+
+    echo "\nAvailable Packages\n";
+    echo "--------------------------------------------------\n";
+
+    $choices = [];
+    $i = 1;
+
+    foreach ($packages as $key => $info) {
+
+        $package = $info['package'];
+
+        exec("composer show $package 2>&1", $output, $result);
+
+        if ($result === 0) {
+            continue; // skip already installed
+        }
+
+        echo "[$i] {$package}\n";
+        echo "    {$info['description']}\n\n";
+
+        $choices[$i] = $package;
+        $i++;
+    }
+
+    if (empty($choices)) {
+        echo "All packages are already installed.\n\n";
+        return;
+    }
+
+    echo "Select packages to install (comma separated, or 'all'): ";
+
+    $input = trim(fgets(STDIN));
+
+    if ($input === 'all') {
+        foreach ($choices as $package) {
+            installPackage($package);
+        }
+        return;
+    }
+
+    $selected = array_map('trim', explode(',', $input));
+
+    foreach ($selected as $choice) {
+        if (isset($choices[$choice])) {
+            installPackage($choices[$choice]);
+        }
+    }
+
+    echo "\nDone.\n";
+}
+
+function installPackage($package)
+{
+    echo "\nInstalling {$package}...\n";
+
+    passthru("composer require {$package}");
+
+    echo "✔ Installed {$package}\n";
+}
+
+// ------------------------------------------------------------
+// SMTP EMAIL TESTING
+// ------------------------------------------------------------
+function handleEmailTest($options)
+{
+    $options = parseOptions($options);
+
+    $to = $options['to'] ?? null;
+    $subject = $options['subject'] ?? 'StackCTL Test Email';
+
+    foreach ($options as $opt) {
+        if (str_starts_with($opt, '-to=')) {
+            $to = str_replace('-to=', '', $opt);
+        }
+
+        if (str_starts_with($opt, '-subject=')) {
+            $subject = str_replace('-subject=', '', $opt);
+        }
+    }
+
+    if (!$to) {
+        echo "❌ Missing required: -to=email@example.com\n";
+        return;
+    }
+
+    $configPath = __DIR__ . '/../config/mail.php';
+    $config = require $configPath;
+
+    if (missingMailConfig($config)) {
+        echo "\nMail configuration incomplete. Let's fix that.\n\n";
+
+        $config = promptMailConfig($config);
+        saveMailConfig($configPath, $config);
+    }
+
+    if (!ensurePackage('mailer')) {
+        return;
+    }
+
+    sendTestEmail($config, $to, $subject);
+}
+
+function missingMailConfig($config)
+{
+    $required = ['host', 'port', 'username', 'password', 'from_email', 'from_name'];
+
+    foreach ($required as $key) {
+        if (empty($config[$key])) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+function promptMailConfig($config)
+{
+    $config['host'] = prompt("SMTP Host", $config['host'] ?? '');
+    $config['port'] = prompt("SMTP Port", $config['port'] ?? '587');
+    $config['encryption'] = prompt("Encryption (tls/ssl)", $config['encryption'] ?? 'tls');
+    $config['username'] = prompt("SMTP Username", $config['username'] ?? '');
+    $config['password'] = prompt("SMTP Password", '');
+    $config['from_email'] = prompt("From Email", $config['from_email'] ?? '');
+    $config['from_name'] = prompt("From Name", $config['from_name'] ?? 'StackCTL');
+
+    return $config;
+}
+
+function handleEmailConfig()
+{
+    $configPath = __DIR__ . '/../config/mail.php';
+    $config = require $configPath;
+
+    echo "\nMail Configuration\n";
+    echo "--------------------------------------------------\n";
+    echo "Press ENTER to keep current value\n\n";
+
+    $config['host'] = prompt("SMTP Host", $config['host'] ?? '');
+    $config['port'] = prompt("SMTP Port", $config['port'] ?? '587');
+    $config['encryption'] = prompt("Encryption (tls/ssl)", $config['encryption'] ?? 'tls');
+    $config['username'] = prompt("SMTP Username", $config['username'] ?? '');
+    $config['password'] = prompt("SMTP Password", '');
+    $config['from_email'] = prompt("From Email", $config['from_email'] ?? '');
+    $config['from_name'] = prompt("From Name", $config['from_name'] ?? 'StackCTL');
+
+    echo "\nSave changes? (y/n): ";
+    $confirm = trim(fgets(STDIN));
+
+    if (strtolower($confirm) !== 'y') {
+        echo "Aborted.\n";
+        return;
+    }
+
+    saveMailConfig($configPath, $config);
+
+    echo "✔ Mail configuration updated.\n\n";
+}
+
+function prompt($label, $default = '')
+{
+    echo "{$label}" . ($default ? " [$default]" : "") . ": ";
+
+    $input = trim(fgets(STDIN));
+
+    return $input !== '' ? $input : $default;
+}
+
+function saveMailConfig($path, $config)
+{
+    $export = var_export($config, true);
+
+    file_put_contents($path, "<?php\n\nreturn {$export};\n");
+
+    echo "\n✔ Mail configuration saved.\n\n";
+}
+
+function sendTestEmail($config, $to, $subject)
+{
+    require_once __DIR__ . '/../vendor/autoload.php';
+
+    $mail = new PHPMailer\PHPMailer\PHPMailer(true);
+
+    try {
+        $mail->isSMTP();
+        $mail->Host = $config['host'];
+        $mail->SMTPAuth = true;
+        $mail->Username = $config['username'];
+        $mail->Password = $config['password'];
+        $mail->SMTPSecure = $config['encryption'];
+        $mail->Port = $config['port'];
+
+        $mail->setFrom($config['from_email'], $config['from_name']);
+        $mail->addAddress($to);
+
+        $mail->Subject = $subject;
+        $mail->Body = "This is a test email from StackCTL.";
+
+        $mail->send();
+
+        echo "✔ Email sent successfully to {$to}\n";
+
+    } catch (Exception $e) {
+        echo "❌ Email failed: {$mail->ErrorInfo}\n";
+    }
+}
+
+// ------------------------------------------------------------
+// HELPERS
+// ------------------------------------------------------------
+
+function readableTitle($string)
+{
+    return ucwords(str_replace(['-', '_'], ' ', $string));
+}
+
+function studlyCase($string)
+{
+    return str_replace(' ', '', ucwords(str_replace(['-', '_'], ' ', $string)));
+}
+
+function ensurePackage($key)
+{
+    $packages = require __DIR__ . '/../config/packages.php';
+
+    if (!isset($packages[$key])) {
+        return true;
+    }
+
+    $package = $packages[$key]['package'];
+    $description = $packages[$key]['description'];
+
+    // Check if installed
+    exec("composer show $package 2>&1", $output, $result);
+
+    if ($result === 0) {
+        return true;
+    }
+
+    echo "\n⚠️ Required package missing: $package\n";
+    echo "→ $description\n\n";
+    echo "Install now? (y/n): ";
+
+    $handle = fopen("php://stdin", "r");
+    $line = trim(fgets($handle));
+
+    if (strtolower($line) !== 'y') {
+        echo "Aborted.\n";
+        return false;
+    }
+
+    echo "Installing $package...\n";
+    passthru("composer require $package");
+
+    return true;
+}
+
+function parseOptions($argv)
+{
+    $options = [];
+    $count = count($argv);
+
+    for ($i = 0; $i < $count; $i++) {
+
+        if (str_starts_with($argv[$i], '-')) {
+
+            $key = ltrim($argv[$i], '-');
+
+            // If next value is not another flag, use it
+            if (isset($argv[$i + 1]) && !str_starts_with($argv[$i + 1], '-')) {
+                $options[$key] = $argv[$i + 1];
+                $i++;
+            } else {
+                $options[$key] = true;
+            }
+        }
+    }
+
+    return $options;
+}
