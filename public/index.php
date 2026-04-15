@@ -30,6 +30,7 @@
  * ============================================================
  */
 
+use Core\App;
 use Core\Router;
 
 try {
@@ -64,6 +65,8 @@ try {
      * Creates router instance and loads route definitions.
      */
     $router = new Router();
+
+    App::bind('router', $router);
 
     require_once __DIR__ . '/../routes/web.php';
 

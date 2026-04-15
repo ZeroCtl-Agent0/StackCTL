@@ -30,7 +30,13 @@ return [
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
 
                 INDEX idx_user_id (user_id),
-                INDEX idx_type (type)
+                INDEX idx_type (type),
+
+                -- Prevent duplicate method types per user (optional but recommended)
+                UNIQUE KEY uniq_user_type (user_id, type)
+
+                -- Optional FK (uncomment if you want strict integrity)
+                -- ,FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )
         ");
     },

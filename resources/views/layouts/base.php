@@ -175,6 +175,6 @@ $flashes = get_flash_all();
         });
     });
 </script>
-
+<script src="/public/assets/js/tinymce/tinymce.min.js"></script>
 </body>
 </html>

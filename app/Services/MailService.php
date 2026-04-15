@@ -40,8 +40,8 @@ class MailService
             $mail->Port = $mailConfig['port'];
 
             $mail->setFrom(
-                $mailConfig['from']['address'],
-                $mailConfig['from']['name']
+                $mailConfig['from_email'],
+                $mailConfig['from_name']
             );
 
             $mail->addAddress($to);

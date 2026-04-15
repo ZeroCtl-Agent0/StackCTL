@@ -1,8 +1,10 @@
 <?php
 
-return [
-    'host' => '127.0.0.1',
-    'dbname' => 'stackctl',
-    'user' => 'testuser',
-    'password' => '',
-];
+return array (
+  'engine' => 'mysql',
+  'host' => '',
+  'port' => '3306',
+  'dbname' => '',
+  'user' => '',
+  'password' => '',
+);

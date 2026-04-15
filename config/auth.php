@@ -17,18 +17,9 @@ return [
     // --------------------------------------------------
     'verify_email' => true,
 
-
     // --------------------------------------------------
     // MFA / Two-Factor Authentication
     // --------------------------------------------------
-    //
-    // Overview:
-    //   Enables optional multi-factor authentication for users.
-    //   Required: composer require robthree/twofactorauth (see composer.json _notes → security.totp)
-    // Behavior:
-    //   - When enabled, users must complete a second verification step after login
-    //   - Default driver is email (one-time code)
-    //   - App (TOTP) support can be enabled separately
     //
     // Drivers:
     //   email → sends a temporary code (stored in mfa_challenges)
@@ -44,35 +35,45 @@ return [
     //
     //   - Recommended cleanup interval: every 5–15 minutes (cron job)
     //
-    // --------------------------------------------------
-    'mfa_enabled' => false,
-    'mfa_driver' => 'email', // email | app
+    'mfa_enabled'            => false,
+    'mfa_driver'             => 'both',
     'mfa_expiration_minutes' => 5,
-
 
     // --------------------------------------------------
     // Remember Me
     // --------------------------------------------------
+    //
+    // When enabled:
+    //   - A secure token is stored in the database
+    //   - A cookie is set in the user's browser
+    //   - The user can remain logged in across sessions
+    //
     'remember_me' => false,
 
+    // --------------------------------------------------
+    // Permissions
+    // --------------------------------------------------
+    //
+    // Maps actions and resources to the roles that can perform them.
+    // Used by the can() helper and can: middleware.
+    //
+    // Structure:
+    //   'action' => [
+    //       'resource' => ['role1', 'role2'],
+    //   ],
+    //
+    // Usage in routes:
+    //   ->middleware('can:edit,post')
+    //
+    // Usage in views/controllers:
+    //   if (can('edit', 'post')) { ... }
+    //
+    // Add your project's actions and resources below.
+    //
+    'permissions' => [
+        // 'edit'   => ['post' => ['admin', 'editor']],
+        // 'delete' => ['post' => ['admin']],
+        // 'manage' => ['user' => ['admin']],
+    ],
+
 ];
-
-
-/**
- * ------------------------------------------------------------
- * REMEMBER ME (PERSISTENT LOGIN)
- * ------------------------------------------------------------
- * 'remember_me' => false
- *
- * Enables "remember me" functionality during login.
- *
- * When enabled:
- *   - A secure token is stored in the database
- *   - A cookie is set in the user's browser
- *   - The user can remain logged in across sessions
- *
- * Notes:
- *   - Disabled by default for simplicity
- *   - Requires additional login + cookie handling logic
- *   - Can be safely enabled per project when needed
- */

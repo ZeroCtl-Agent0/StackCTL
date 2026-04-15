@@ -112,42 +112,29 @@ if (
     empty($_SESSION['user']) &&
     !empty($_COOKIE['remember_token'])
 ) {
-    $stmt = $db->prepare("
-        SELECT * FROM users 
-        WHERE remember_token = ?
-        AND remember_token_expires_at > NOW()
-        LIMIT 1
-    ");
-    $stmt->execute([$_COOKIE['remember_token']]);
-
-    $user = $stmt->fetch();
+    $user = \App\Support\Query::table('users')
+        ->where('remember_token', $_COOKIE['remember_token'])
+        ->where('remember_token_expires_at', '>', date('Y-m-d H:i:s'))
+        ->first();
 
     if ($user) {
+        $now = date('Y-m-d H:i:s');
+
         $_SESSION['user'] = [
-            'id' => $user['id'],
-            'name' => $user['first_name'] . ' ' . $user['last_name'],
-            'email' => $user['email'],
-            'role' => $user['role']
+            'id'         => $user->id,
+            'name'       => $user->first_name . ' ' . $user->last_name,
+            'email'      => $user->email,
+            'role'       => $user->role,
+            'last_login' => $now,
         ];
 
-        // Update last login timestamp
-        $stmt = $db->prepare("
-            UPDATE users 
-            SET last_login_at = NOW()
-            WHERE id = ?
-        ");
-        $stmt->execute([$user['id']]);
+        \App\Support\Query::table('users')
+            ->where('id', $user->id)
+            ->update(['last_login' => $now]);
+
     } else {
-        // Invalid token → remove cookie
-        setcookie(
-            'remember_token',
-            '',
-            time() - 3600,
-            '/',
-            '',
-            false,
-            true
-        );
+        // Invalid or expired token → clear the cookie
+        setcookie('remember_token', '', time() - 3600, '/', '', false, true);
     }
 }
 
