@@ -1,5 +1,14 @@
 # StackCTL Framework
 
+## 🚧 Project Status
+
+StackCTL is stable and production-ready, but actively evolving.
+
+New features, improvements, and refinements are added regularly.  
+If you're interested in contributing or following development, join the community:
+
+👉 https://stackctl.org
+
 > Turning ideas into working systems.
 
 StackCTL is a lightweight, production-ready PHP framework built for developers who want control, clarity, and speed — without unnecessary abstraction or hidden behavior.
