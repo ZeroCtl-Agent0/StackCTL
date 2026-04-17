@@ -1,0 +1,471 @@
+#!/usr/bin/env php
+<?php
+
+/**
+ * ============================================================
+ * StackCTL — Shared CLI Helpers
+ * ============================================================
+ *
+ * File: /stackcli/stack-helpers
+ *
+ * Shared functions available to every stack module.
+ * Covers output formatting, prompts, string utilities,
+ * config reading/writing, and common checks.
+ *
+ * Loaded automatically by the stack entry point before
+ * any module is executed.
+ *
+ * ============================================================
+ */
+
+
+// ============================================================
+// OUTPUT HELPERS
+// Consistent formatting across all commands.
+// ============================================================
+
+/**
+ * Print the StackCTL banner.
+ * Called at the top of help and init.
+ */
+function cliHeader(): void
+{
+    echo "\n";
+    echo "  ███████╗████████╗ █████╗  ██████╗██╗  ██╗ ██████╗████████╗██╗\n";
+    echo "  ██╔════╝╚══██╔══╝██╔══██╗██╔════╝██║ ██╔╝██╔════╝╚══██╔══╝██║\n";
+    echo "  ███████╗   ██║   ███████║██║     █████╔╝ ██║        ██║   ██║\n";
+    echo "  ╚════██║   ██║   ██╔══██║██║     ██╔═██╗ ██║        ██║   ██║\n";
+    echo "  ███████║   ██║   ██║  ██║╚██████╗██║  ██╗╚██████╗   ██║   ███████╗\n";
+    echo "  ╚══════╝   ╚═╝   ╚═╝  ╚═╝ ╚═════╝╚═╝  ╚═╝ ╚═════╝   ╚═╝   ╚══════╝\n";
+    echo "\n";
+    echo "  Lightweight PHP Framework — Created by Agent0\n";
+    echo str_repeat('-', 56) . "\n\n";
+}
+
+/**
+ * Print a section header inside help output.
+ *
+ * Usage:
+ *   echo cliSection('Database');
+ */
+function cliSection(string $title): string
+{
+    return "\n  {$title}\n  " . str_repeat('─', 40) . "\n";
+}
+
+/**
+ * Format a command + description line for help output.
+ *
+ * Usage:
+ *   echo cliCommand('php stack db:apply', 'Run all pending migrations');
+ */
+function cliCommand(string $command, string $description): string
+{
+    return sprintf("    %-42s %s\n", $command, $description);
+}
+
+/**
+ * Print a success message.
+ *
+ * Usage:
+ *   cliSuccess('Controller created: ArticlesController');
+ */
+function cliSuccess(string $message): void
+{
+    echo "  ✔ {$message}\n";
+}
+
+/**
+ * Print an error message.
+ *
+ * Usage:
+ *   cliError('File not found');
+ */
+function cliError(string $message): void
+{
+    echo "  ❌ {$message}\n";
+}
+
+/**
+ * Print a warning message.
+ *
+ * Usage:
+ *   cliWarn('Controller already exists');
+ */
+function cliWarn(string $message): void
+{
+    echo "  ⚠️  {$message}\n";
+}
+
+/**
+ * Print an info/notice message.
+ *
+ * Usage:
+ *   cliInfo('No migrations pending');
+ */
+function cliInfo(string $message): void
+{
+    echo "  ℹ️  {$message}\n";
+}
+
+/**
+ * Print a directory creation notice.
+ *
+ * Usage:
+ *   cliDir('resources/views/app/articles');
+ */
+function cliDir(string $path): void
+{
+    echo "  📁 Created directory: {$path}\n";
+}
+
+/**
+ * Print a step header — used inside multi-step commands like init and deploy.
+ *
+ * Usage:
+ *   cliStep(1, 'Database Configuration');
+ */
+function cliStep(int $number, string $title): void
+{
+    echo "\n";
+    echo "  Step {$number}: {$title}\n";
+    echo "  " . str_repeat('─', 40) . "\n";
+}
+
+/**
+ * Print a divider line.
+ */
+function cliDivider(): void
+{
+    echo "  " . str_repeat('-', 52) . "\n";
+}
+
+
+// ============================================================
+// INPUT HELPERS
+// ============================================================
+
+/**
+ * Prompt the user for input, with an optional default value.
+ * Returns the default if the user presses Enter without typing.
+ *
+ * Usage:
+ *   $host = cliPrompt('SMTP Host', 'localhost');
+ */
+function cliPrompt(string $label, string $default = ''): string
+{
+    $hint  = $default !== '' ? " [{$default}]" : '';
+    echo "    {$label}{$hint}: ";
+    $input = trim(fgets(STDIN));
+    return $input !== '' ? $input : $default;
+}
+
+/**
+ * Prompt for a yes/no confirmation.
+ * Returns true for 'y', false for 'n'.
+ * Keeps asking until a valid answer is given.
+ *
+ * Usage:
+ *   if (cliConfirm('Run migrations now?')) { ... }
+ */
+function cliConfirm(string $question, bool $default = true): bool
+{
+    $hint = $default ? '[Y/n]' : '[y/N]';
+
+    while (true) {
+        echo "    {$question} {$hint}: ";
+        $input = strtolower(trim(fgets(STDIN)));
+
+        if ($input === '') return $default;
+        if ($input === 'y') return true;
+        if ($input === 'n') return false;
+
+        echo "    Please enter y or n.\n";
+    }
+}
+
+/**
+ * Prompt the user to choose from a numbered list.
+ * Returns the key of the selected option.
+ *
+ * Usage:
+ *   $engine = cliChoice('Select database engine', [
+ *       'mysql'    => 'MySQL / MariaDB',
+ *       'pgsql'    => 'PostgreSQL',
+ *       'sqlite'   => 'SQLite',
+ *   ]);
+ */
+function cliChoice(string $question, array $options): string
+{
+    echo "\n    {$question}:\n";
+
+    $keys = array_keys($options);
+
+    foreach ($keys as $i => $key) {
+        echo "      [" . ($i + 1) . "] {$options[$key]}\n";
+    }
+
+    while (true) {
+        echo "\n    Select [1-" . count($keys) . "]: ";
+        $input = (int) trim(fgets(STDIN));
+
+        if ($input >= 1 && $input <= count($keys)) {
+            return $keys[$input - 1];
+        }
+
+        echo "    Invalid choice. Please try again.\n";
+    }
+}
+
+
+// ============================================================
+// CONFIG HELPERS
+// ============================================================
+
+/**
+ * Read a config file and return its array.
+ * Returns an empty array if the file doesn't exist.
+ *
+ * Usage:
+ *   $config = readConfig('database');
+ */
+function readConfig(string $name): array
+{
+    $path = STACK_ROOT . '/config/' . $name . '.php';
+
+    if (!file_exists($path)) {
+        return [];
+    }
+
+    return require $path;
+}
+
+/**
+ * Write an array back to a config file as a PHP return statement.
+ *
+ * Usage:
+ *   writeConfig('database', $config);
+ */
+function writeConfig(string $name, array $data): void
+{
+    $path   = STACK_ROOT . '/config/' . $name . '.php';
+    $export = var_export($data, true);
+
+    file_put_contents($path, "<?php\n\nreturn {$export};\n");
+}
+
+/**
+ * Scrub sensitive keys from a config array, replacing values with ''.
+ *
+ * Usage:
+ *   $clean = scrubConfig($config, ['password', 'secret']);
+ */
+function scrubConfig(array $config, array $keys): array
+{
+    foreach ($keys as $key) {
+        if (array_key_exists($key, $config)) {
+            $config[$key] = '';
+        }
+    }
+    return $config;
+}
+
+
+// ============================================================
+// DATABASE HELPERS
+// Used by stack-db and stack-init
+// ============================================================
+
+/**
+ * Create a PDO connection from a config array.
+ * Exits with an error message on failure.
+ *
+ * Usage:
+ *   $db = getDb();              // reads from config/database.php
+ *   $db = getDb($customConfig); // pass config directly
+ */
+function getDb(array $config = []): PDO
+{
+    if (empty($config)) {
+        $config = readConfig('database');
+    }
+
+    $engine = $config['engine'] ?? 'mysql';
+
+    $dsn = match($engine) {
+        'mysql', 'mariadb' => "mysql:host={$config['host']};port={$config['port']};dbname={$config['dbname']};charset=utf8mb4",
+        'pgsql'            => "pgsql:host={$config['host']};port={$config['port']};dbname={$config['dbname']}",
+        'sqlite'           => "sqlite:{$config['path']}",
+        default            => throw new \InvalidArgumentException("Unsupported engine: {$engine}"),
+    };
+
+    try {
+        $pdo = new PDO(
+            $dsn,
+            $config['user'] ?? null,
+            $config['password'] ?? null,
+            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+        );
+        return $pdo;
+    } catch (PDOException $e) {
+        cliError("Database connection failed:");
+        echo "    " . $e->getMessage() . "\n\n";
+        exit(1);
+    }
+}
+
+/**
+ * Ensure the schema_migrations table exists.
+ */
+function ensureMigrationTable(PDO $db): void
+{
+    $db->exec("
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            id        INT AUTO_INCREMENT PRIMARY KEY,
+            migration VARCHAR(255),
+            run_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    ");
+}
+
+/**
+ * Check if a migration has already been applied.
+ */
+function migrationRan(PDO $db, string $name): bool
+{
+    $stmt = $db->prepare("SELECT COUNT(*) FROM schema_migrations WHERE migration = ?");
+    $stmt->execute([$name]);
+    return $stmt->fetchColumn() > 0;
+}
+
+/**
+ * Mark a migration as applied.
+ */
+function markMigration(PDO $db, string $name): void
+{
+    $stmt = $db->prepare("INSERT INTO schema_migrations (migration) VALUES (?)");
+    $stmt->execute([$name]);
+}
+
+
+// ============================================================
+// STRING HELPERS
+// Used by stack-resources and other modules
+// ============================================================
+
+/**
+ * Convert snake_case or kebab-case to Title Case.
+ *
+ * Examples:
+ *   readableTitle('article_comments') → 'Article Comments'
+ *   readableTitle('my-page')          → 'My Page'
+ */
+function readableTitle(string $string): string
+{
+    return ucwords(str_replace(['-', '_'], ' ', $string));
+}
+
+/**
+ * Convert a string to StudlyCase (PascalCase).
+ *
+ * Examples:
+ *   studlyCase('article_comments') → 'ArticleComments'
+ *   studlyCase('my-page')          → 'MyPage'
+ */
+function studlyCase(string $string): string
+{
+    return str_replace(' ', '', ucwords(str_replace(['-', '_'], ' ', $string)));
+}
+
+/**
+ * Convert camelCase to kebab-case.
+ *
+ * Examples:
+ *   camelToKebab('adminArticle') → 'admin-article'
+ */
+function camelToKebab(string $string): string
+{
+    return strtolower(preg_replace('/[A-Z]/', '-$0', lcfirst($string)));
+}
+
+/**
+ * Singularize a plural English word.
+ * Handles common patterns — not a full linguistics engine.
+ *
+ * Examples:
+ *   singularize('articles')   → 'article'
+ *   singularize('categories') → 'category'
+ *   singularize('searches')   → 'search'
+ */
+function singularize(string $word): string
+{
+    $irregulars = [
+        'people'   => 'person',
+        'men'      => 'man',
+        'women'    => 'woman',
+        'children' => 'child',
+        'teeth'    => 'tooth',
+        'feet'     => 'foot',
+        'mice'     => 'mouse',
+        'geese'    => 'goose',
+    ];
+
+    if (isset($irregulars[$word])) return $irregulars[$word];
+    if (str_ends_with($word, 'ies')) return substr($word, 0, -3) . 'y';
+    if (preg_match('/(s|x|z|ch|sh)es$/', $word)) return substr($word, 0, -2);
+    if (str_ends_with($word, 's') && !str_ends_with($word, 'ss')) return substr($word, 0, -1);
+
+    return $word;
+}
+
+/**
+ * Parse CLI flags from an $args array.
+ * Supports: -key=value and -key value formats.
+ *
+ * Usage:
+ *   $options = parseOptions($args);
+ *   $to = $options['to'] ?? null;
+ */
+function parseOptions(array $argv): array
+{
+    $options = [];
+    $count   = count($argv);
+
+    for ($i = 0; $i < $count; $i++) {
+        if (str_starts_with($argv[$i], '-')) {
+            if (str_contains($argv[$i], '=')) {
+                [$key, $value]       = explode('=', ltrim($argv[$i], '-'), 2);
+                $options[$key]       = $value;
+            } elseif (isset($argv[$i + 1]) && !str_starts_with($argv[$i + 1], '-')) {
+                $options[ltrim($argv[$i], '-')] = $argv[$i + 1];
+                $i++;
+            } else {
+                $options[ltrim($argv[$i], '-')] = true;
+            }
+        }
+    }
+
+    return $options;
+}
+
+/**
+ * Check if a Composer package is installed.
+ *
+ * Usage:
+ *   if (!packageInstalled('phpmailer/phpmailer')) { ... }
+ */
+function packageInstalled(string $package): bool
+{
+    exec("composer show {$package} 2>&1", $output, $result);
+    return $result === 0;
+}
+
+/**
+ * Install a Composer package interactively.
+ */
+function installPackage(string $package): void
+{
+    echo "\n  Installing {$package}...\n";
+    passthru("composer require {$package}");
+    cliSuccess("Installed {$package}");
+}

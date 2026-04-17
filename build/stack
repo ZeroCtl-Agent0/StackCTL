@@ -1,0 +1,1342 @@
+#!/usr/bin/env php
+<?php
+
+if (php_sapi_name() !== 'cli') {
+    exit("CLI only.\n");
+}
+
+$argv    = $_SERVER['argv'];
+$command = $argv[1] ?? 'help';
+
+// ------------------------------------------------------------
+// Command Router
+// ------------------------------------------------------------
+
+switch (true) {
+
+    case $command === 'help':
+        showHelp();
+        break;
+
+    case $command === 'create:page':
+        handleCreatePage(array_slice($argv, 2));
+        break;
+
+    case $command === 'create:controller':
+        handleCreateController($argv[2] ?? null);
+        break;
+
+    case $command === 'create:resource':
+        handleCreateResource($argv[2] ?? null);
+        break;
+
+    case preg_match('/^db:create$/', $command):
+        handleDbCreate($argv[2] ?? null);
+        break;
+
+    case $command === 'db:apply':
+        handleDbApply();
+        break;
+
+    case $command === 'db:rollback':
+        handleDbRollback($argv[2] ?? null);
+        break;
+
+    case $command === 'db:status':
+        handleDbStatus();
+        break;
+
+    case preg_match('/^db:describe$/', $command):
+        handleDbDescribe(array_slice($argv, 2));
+        break;
+
+    case $command === 'packages:status':
+        handlePackageStatus();
+        break;
+
+    case $command === 'packages:install':
+        handlePackageInstall();
+        break;
+
+    case preg_match('/^email:test$/', $command):
+        handleEmailTest(array_slice($argv, 2));
+        break;
+
+    case $command === 'email:config':
+        handleEmailConfig();
+        break;
+
+    default:
+        echo "Unknown command. Run: php stack help\n";
+        break;
+}
+
+
+// ------------------------------------------------------------
+// HELP
+// ------------------------------------------------------------
+
+function showHelp()
+{
+    echo "\n";
+    echo "🧠 StackCTL CLI\n";
+    echo "--------------------------------------------------\n";
+
+    echo "Scaffolding:\n";
+    echo "  php stack create:resource {name}\n";
+    echo "      Scaffold a full resource: controller, views, migration, routes\n";
+    echo "      Example: php stack create:resource articles\n\n";
+
+    echo "  php stack create:page {name}\n";
+    echo "      Add a view (dot notation). Updates existing controller if found.\n";
+    echo "      Example: php stack create:page articles.adminArticle\n\n";
+
+    echo "  php stack create:controller {name}\n";
+    echo "      Create a standalone controller\n\n";
+
+    echo "Database:\n";
+    echo "  php stack db:create {name}\n";
+    echo "      Create a migration file\n\n";
+
+    echo "  php stack db:apply\n";
+    echo "      Run all pending migrations\n\n";
+
+    echo "  php stack db:rollback {name}\n";
+    echo "      Roll back a specific migration by filename\n\n";
+
+    echo "  php stack db:status\n";
+    echo "      Show migration status\n\n";
+
+    echo "  php stack db:describe {table}\n";
+    echo "      Show table structure\n\n";
+
+    echo "Packages:\n";
+    echo "  php stack packages:status\n";
+    echo "      Show installed/missing packages\n\n";
+
+    echo "  php stack packages:install\n";
+    echo "      Install optional packages interactively\n\n";
+
+    echo "Email:\n";
+    echo "  php stack email:test -to=email@example.com\n";
+    echo "      Send a test email\n\n";
+
+    echo "  php stack email:config\n";
+    echo "      Review and update SMTP settings\n\n";
+
+    echo "--------------------------------------------------\n";
+    echo "StackCTL Framework — Created by Agent0\n";
+    echo "--------------------------------------------------\n\n";
+}
+
+
+// ============================================================
+// CREATE RESOURCE
+// ============================================================
+// The big one. Scaffolds an entire feature in one command:
+//   - Controller with index, form, save, delete methods
+//   - index view  (page header + table)
+//   - form view   (create/edit form)
+//   - migration   (with standard columns pre-filled)
+//   - Route suggestions printed to terminal
+// ============================================================
+
+function handleCreateResource($name)
+{
+    if (!$name) {
+        echo "❌ Usage: php stack create:resource {name}\n";
+        echo "   Example: php stack create:resource articles\n";
+        return;
+    }
+
+    $name      = strtolower($name);
+    $className = studlyCase($name) . 'Controller';
+    $singular  = singularize($name);
+    $title     = readableTitle($name);
+
+    echo "\n🧠 StackCTL — Creating resource: {$name}\n";
+    echo "--------------------------------------------------\n";
+
+    // 1. Controller
+    createResourceController($className, $name, $singular, $title);
+
+    // 2. Views
+    createResourceIndexView($name, $singular, $title, $className);
+    createResourceFormView($name, $singular, $title);
+
+    // 3. Migration
+    createResourceMigration($name);
+
+    // 4. Route suggestions
+    suggestResourceRoutes($name, $className);
+
+    echo "--------------------------------------------------\n";
+    echo "✔ Resource '{$name}' scaffolded successfully.\n\n";
+}
+
+// ------------------------------------------------------------
+// Resource: Controller
+// ------------------------------------------------------------
+
+function createResourceController($className, $name, $singular, $title)
+{
+    $path = __DIR__ . '/app/Controllers/' . $className . '.php';
+
+    if (file_exists($path)) {
+        echo "⚠️  Controller already exists: {$className}\n";
+        return;
+    }
+
+    $template = <<<PHP
+<?php
+
+namespace Controllers;
+
+use App\Support\Query;
+
+/**
+ * ------------------------------------------------------------
+ * {$className}
+ * ------------------------------------------------------------
+ * Handles all actions for the {$name} resource.
+ *
+ * Routes (suggested):
+ *   GET  /{$name}              → index()   List all {$name}
+ *   GET  /{$name}/form         → form()    Create form
+ *   GET  /{$name}/form/{id}    → form()    Edit form
+ *   POST /{$name}/save         → save()    Create or update
+ *   POST /{$name}/delete/{id}  → delete()  Delete a record
+ * ------------------------------------------------------------
+ */
+class {$className} extends BaseController
+{
+    /**
+     * List all {$name}.
+     */
+    public function index()
+    {
+        \${$name} = Query::table('{$name}')
+            ->orderBy('created_at', 'DESC')
+            ->get();
+
+        return \$this->view('app.{$name}.index', [
+            'title'  => '{$title}',
+            '{$name}' => \${$name},
+        ], 'layouts.app');
+    }
+
+    /**
+     * Show the create or edit form.
+     * If \$id is provided, loads the existing record for editing.
+     */
+    public function form(\$id = null)
+    {
+        \${$singular} = \$id ? Query::table('{$name}')->find((int)\$id) : null;
+
+        return \$this->view('app.{$name}.form', [
+            'title'     => \$id ? 'Edit {$title}' : 'New {$title}',
+            '{$singular}' => \${$singular},
+        ], 'layouts.app');
+    }
+
+    /**
+     * Save a new or updated {$singular}.
+     * Detects create vs update based on presence of 'id' in POST data.
+     */
+    public function save()
+    {
+        \$id = !empty(\$_POST['id']) ? (int)\$_POST['id'] : null;
+
+        // TODO: Add validation here using Validator
+        // \$validator = new \Core\Validator(\$_POST);
+        // if (!\$validator->validate(['name' => 'required|string'])) {
+        //     flash('errors', \$validator->errors());
+        //     \$_SESSION['_old'] = \$_POST;
+        //     header('Location: /{$name}/form' . (\$id ? "/{\$id}" : ''));
+        //     exit;
+        // }
+
+        \$data = [
+            'name'       => trim(\$_POST['name'] ?? ''),
+            'created_by' => auth('id'),
+        ];
+
+        if (\$id) {
+            // Update existing record
+            Query::table('{$name}')->where('id', \$id)->update(\$data);
+            flash('success', '{$title} updated successfully.');
+        } else {
+            // Create new record
+            Query::table('{$name}')->insert(\$data);
+            flash('success', '{$title} created successfully.');
+        }
+
+        header('Location: /{$name}');
+        exit;
+    }
+
+    /**
+     * Delete a {$singular} by ID.
+     */
+    public function delete(\$id)
+    {
+        Query::table('{$name}')->where('id', (int)\$id)->delete();
+
+        flash('success', '{$title} deleted.');
+
+        header('Location: /{$name}');
+        exit;
+    }
+}
+PHP;
+
+    file_put_contents($path, $template);
+    echo "✔ Controller created: {$className}\n";
+}
+
+// ------------------------------------------------------------
+// Resource: Index View
+// ------------------------------------------------------------
+
+function createResourceIndexView($name, $singular, $title, $className)
+{
+    $dir  = __DIR__ . '/resources/views/app/' . $name;
+    $path = $dir . '/index.php';
+
+    if (!is_dir($dir)) {
+        mkdir($dir, 0755, true);
+        echo "📁 Created directory: resources/views/app/{$name}\n";
+    }
+
+    if (file_exists($path)) {
+        echo "⚠️  View already exists: app/{$name}/index\n";
+        return;
+    }
+
+    $template = <<<HTML
+<div class="space-y-6">
+
+    <!-- Page Header -->
+    <div class="flex items-center justify-between">
+        <div>
+            <h1 class="text-2xl font-semibold text-gray-800 dark:text-gray-100">
+                {$title}
+            </h1>
+            <p class="text-sm text-gray-500 dark:text-gray-400">
+                Manage all {$name}.
+            </p>
+        </div>
+        <a href="/{$name}/form" class="btn btn-primary">
+            + New {$title}
+        </a>
+    </div>
+
+    <!-- Breadcrumbs -->
+    <nav class="text-sm text-gray-500 dark:text-gray-400">
+        <a href="/dashboard" class="hover:underline">Dashboard</a>
+        <span class="mx-1">/</span>
+        <span class="text-gray-700 dark:text-gray-200">{$title}</span>
+    </nav>
+
+    <!-- Card -->
+    <div class="card">
+
+        <!-- Card Header -->
+        <div class="flex items-center justify-between mb-4">
+            <h2 class="text-lg font-semibold text-gray-800 dark:text-gray-100">
+                All {$title}
+            </h2>
+        </div>
+
+        <!-- Table -->
+        <?php if (empty(\${$name})): ?>
+            <p class="text-sm text-muted">No {$name} found.</p>
+        <?php else: ?>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm text-left">
+                    <thead class="text-xs uppercase text-gray-500 dark:text-gray-400 border-b dark:border-gray-700">
+                        <tr>
+                            <th class="py-3 pr-4">Name</th>
+                            <th class="py-3 pr-4">Created</th>
+                            <th class="py-3 text-right">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                        <?php foreach (\${$name} as \${$singular}): ?>
+                            <tr class="hover:bg-gray-50 dark:hover:bg-gray-700 transition">
+                                <td class="py-3 pr-4 font-medium text-gray-800 dark:text-gray-100">
+                                    <?= e(\${$singular}->name) ?>
+                                </td>
+                                <td class="py-3 pr-4 text-muted">
+                                    <?= e(\${$singular}->created_at) ?>
+                                </td>
+                                <td class="py-3 text-right space-x-2">
+                                    <a href="/{$name}/form/<?= \${$singular}->id ?>"
+                                       class="btn btn-secondary text-xs">
+                                        Edit
+                                    </a>
+                                    <form method="POST"
+                                          action="/{$name}/delete/<?= \${$singular}->id ?>"
+                                          class="inline"
+                                          onsubmit="return confirm('Delete this {$singular}?')">
+                                        <?= csrf_field() ?>
+                                        <button type="submit" class="btn btn-danger text-xs">
+                                            Delete
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php endif; ?>
+
+        <!-- Card Footer -->
+        <div class="mt-4 pt-4 border-t dark:border-gray-700 text-xs text-muted">
+            <?= count(\${$name}) ?> record(s) found.
+        </div>
+
+    </div>
+
+</div>
+HTML;
+
+    file_put_contents($path, $template);
+    echo "✔ View created: app/{$name}/index\n";
+}
+
+// ------------------------------------------------------------
+// Resource: Form View (create / edit)
+// ------------------------------------------------------------
+
+function createResourceFormView($name, $singular, $title)
+{
+    $dir  = __DIR__ . '/resources/views/app/' . $name;
+    $path = $dir . '/form.php';
+
+    if (file_exists($path)) {
+        echo "⚠️  View already exists: app/{$name}/form\n";
+        return;
+    }
+
+    $template = <<<HTML
+<?php \$editing = isset(\${$singular}) && \${$singular}; ?>
+
+<div class="space-y-6">
+
+    <!-- Page Header -->
+    <div class="flex items-center justify-between">
+        <div>
+            <h1 class="text-2xl font-semibold text-gray-800 dark:text-gray-100">
+                <?= \$editing ? 'Edit {$title}' : 'New {$title}' ?>
+            </h1>
+            <p class="text-sm text-gray-500 dark:text-gray-400">
+                <?= \$editing ? 'Update the details below.' : 'Fill in the details below.' ?>
+            </p>
+        </div>
+        <a href="/{$name}" class="btn btn-secondary">
+            &larr; Back
+        </a>
+    </div>
+
+    <!-- Breadcrumbs -->
+    <nav class="text-sm text-gray-500 dark:text-gray-400">
+        <a href="/dashboard" class="hover:underline">Dashboard</a>
+        <span class="mx-1">/</span>
+        <a href="/{$name}" class="hover:underline">{$title}</a>
+        <span class="mx-1">/</span>
+        <span class="text-gray-700 dark:text-gray-200">
+            <?= \$editing ? 'Edit' : 'New' ?>
+        </span>
+    </nav>
+
+    <!-- Card -->
+    <div class="card">
+
+        <!-- Card Header -->
+        <h2 class="text-lg font-semibold text-gray-800 dark:text-gray-100 mb-6">
+            <?= \$editing ? 'Edit {$title}' : 'Create {$title}' ?>
+        </h2>
+
+        <!-- Form -->
+        <form method="POST" action="/{$name}/save" class="space-y-5">
+            <?= csrf_field() ?>
+
+            <!-- Hidden ID for edit mode -->
+            <?php if (\$editing): ?>
+                <input type="hidden" name="id" value="<?= \${$singular}->id ?>">
+            <?php endif; ?>
+
+            <!-- Name Field -->
+            <?php \$errors = errors(); ?>
+            <div>
+                <label class="label text-gray-700 dark:text-gray-300">
+                    Name
+                </label>
+                <input type="text"
+                       name="name"
+                       value="<?= e(\$editing ? \${$singular}->name : old('name')) ?>"
+                       class="input <?= has_error(\$errors, 'name') ?>"
+                       placeholder="Enter name...">
+                <?= error(\$errors, 'name') ?>
+            </div>
+
+            <!-- Add more fields above this line -->
+
+            <!-- Card Footer / Actions -->
+            <div class="pt-4 border-t dark:border-gray-700 flex items-center gap-3">
+                <button type="submit" class="btn btn-primary">
+                    <?= \$editing ? 'Update {$title}' : 'Create {$title}' ?>
+                </button>
+                <a href="/{$name}" class="btn btn-secondary">
+                    Cancel
+                </a>
+            </div>
+
+        </form>
+
+    </div>
+
+</div>
+HTML;
+
+    file_put_contents($path, $template);
+    echo "✔ View created: app/{$name}/form\n";
+}
+
+// ------------------------------------------------------------
+// Resource: Migration
+// ------------------------------------------------------------
+
+function createResourceMigration($name)
+{
+    $dir = __DIR__ . '/build/database';
+
+    if (!is_dir($dir)) {
+        mkdir($dir, 0777, true);
+    }
+
+    $files  = glob($dir . '/*.php');
+    $next   = str_pad(count($files) + 1, 3, '0', STR_PAD_LEFT);
+    $file   = "{$next}_create_{$name}.php";
+    $path   = $dir . '/' . $file;
+
+    if (file_exists($path)) {
+        echo "⚠️  Migration already exists: {$file}\n";
+        return;
+    }
+
+    $template = <<<PHP
+<?php
+
+/**
+ * Migration: create_{$name}
+ * ------------------------------------------------
+ * Table: {$name}
+ *
+ * Standard columns are pre-filled.
+ * Add your own columns in the section marked below.
+ * ------------------------------------------------
+ */
+return [
+
+    'up' => function (\$db) {
+
+        \$db->exec("
+            CREATE TABLE {$name} (
+                id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+
+                -- Core columns
+                name        VARCHAR(255) NOT NULL,
+                created_by  BIGINT UNSIGNED NULL,
+
+                -- TODO: Add your custom columns here
+                -- example   VARCHAR(255) NULL,
+
+                -- Timestamps
+                created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at  DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+
+                -- Foreign key to users
+                CONSTRAINT fk_{$name}_created_by
+                    FOREIGN KEY (created_by)
+                    REFERENCES users(id)
+                    ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ");
+
+    },
+
+    'down' => function (\$db) {
+
+        \$db->exec("DROP TABLE IF EXISTS {$name}");
+
+    }
+
+];
+PHP;
+
+    file_put_contents($path, $template);
+    echo "✔ Migration created: build/database/{$file}\n";
+}
+
+// ------------------------------------------------------------
+// Resource: Route Suggestions
+// ------------------------------------------------------------
+
+function suggestResourceRoutes($name, $className)
+{
+    echo "\n📋 Suggested routes for routes/web.php:\n";
+    echo "--------------------------------------------------\n";
+    echo "\$router->group('auth', function (\$router) {\n";
+    echo "    \$router->get('/{$name}',              '{$className}@index');\n";
+    echo "    \$router->get('/{$name}/form',         '{$className}@form');\n";
+    echo "    \$router->get('/{$name}/form/{id}',    '{$className}@form');\n";
+    echo "    \$router->post('/{$name}/save',        '{$className}@save');\n";
+    echo "    \$router->post('/{$name}/delete/{id}', '{$className}@delete');\n";
+    echo "});\n";
+    echo "--------------------------------------------------\n";
+}
+
+
+// ============================================================
+// CREATE PAGE
+// ============================================================
+// Adds a single view file using dot notation.
+// If a matching controller exists, injects a new method into it.
+// ============================================================
+
+function handleCreatePage($args)
+{
+    $name = $args[0] ?? null;
+
+    if (!$name) {
+        echo "❌ Usage: php stack create:page {name}\n";
+        echo "   Example: php stack create:page articles.adminArticle\n";
+        return;
+    }
+
+    $parts    = explode('.', $name);
+    $method   = array_pop($parts);        // e.g. adminArticle
+    $segment  = implode('/', $parts);     // e.g. articles
+    $resource = $parts[0] ?? null;        // e.g. articles (for controller lookup)
+
+    $basePath = __DIR__ . '/resources/views/app';
+    $fullDir  = $basePath . ($segment ? '/' . $segment : '');
+    $fullPath = $fullDir . '/' . $method . '.php';
+
+    // Create directory if needed
+    if (!is_dir($fullDir)) {
+        mkdir($fullDir, 0755, true);
+        echo "📁 Created directory: resources/views/app/{$segment}\n";
+    }
+
+    // Create the view
+    if (file_exists($fullPath)) {
+        echo "⚠️  View already exists: app/{$name}\n";
+    } else {
+        $readableMethod = readableTitle($method);
+
+        $viewTemplate = <<<HTML
+<div class="space-y-6">
+
+    <!-- Page Header -->
+    <div>
+        <h1 class="text-2xl font-semibold text-gray-800 dark:text-gray-100">
+            {$readableMethod}
+        </h1>
+        <p class="text-sm text-gray-500 dark:text-gray-400">
+            {$readableMethod} page.
+        </p>
+    </div>
+
+    <!-- Breadcrumbs -->
+    <nav class="text-sm text-gray-500 dark:text-gray-400">
+        <a href="/dashboard" class="hover:underline">Dashboard</a>
+        <span class="mx-1">/</span>
+        <span class="text-gray-700 dark:text-gray-200">{$readableMethod}</span>
+    </nav>
+
+    <!-- Card -->
+    <div class="card">
+        <p class="text-sm text-muted">This is the {$readableMethod} page.</p>
+    </div>
+
+</div>
+HTML;
+
+        file_put_contents($fullPath, $viewTemplate);
+        echo "✔ View created: app/{$name}\n";
+    }
+
+    // Try to find and update matching controller
+    if ($resource) {
+        $controllerName = studlyCase($resource) . 'Controller';
+        $controllerPath = __DIR__ . '/app/Controllers/' . $controllerName . '.php';
+
+        if (file_exists($controllerPath)) {
+            injectControllerMethod($controllerPath, $controllerName, $method, $name, $resource);
+        } else {
+            echo "ℹ️  No controller found for '{$resource}' — add the method manually.\n";
+            echo "   Suggested method:\n\n";
+            echo "   public function {$method}()\n";
+            echo "   {\n";
+            echo "       return \$this->view('app.{$name}', [\n";
+            echo "           'title' => '" . readableTitle($method) . "'\n";
+            echo "       ], 'layouts.app');\n";
+            echo "   }\n\n";
+        }
+    }
+
+    // Suggest the route
+    echo "\n📋 Suggested route:\n";
+    if ($resource) {
+        $controllerName = studlyCase($resource) . 'Controller';
+        echo "   \$router->get('/{$resource}/" . camelToKebab($method) . "', '{$controllerName}@{$method}');\n\n";
+    }
+}
+
+// ------------------------------------------------------------
+// Inject a method into an existing controller
+// Inserted after the last closing brace of the last method
+// ------------------------------------------------------------
+
+function injectControllerMethod($path, $controllerName, $method, $viewName, $resource)
+{
+    // Check if method already exists
+    $contents = file_get_contents($path);
+
+    if (strpos($contents, "function {$method}(") !== false) {
+        echo "⚠️  Method '{$method}' already exists in {$controllerName}\n";
+        return;
+    }
+
+    $readableMethod = readableTitle($method);
+
+    $newMethod = <<<PHP
+
+    /**
+     * {$readableMethod} page.
+     */
+    public function {$method}()
+    {
+        return \$this->view('app.{$viewName}', [
+            'title' => '{$readableMethod}'
+        ], 'layouts.app');
+    }
+PHP;
+
+    // Find the last } in the file (closing brace of the class)
+    // and insert the new method just before it
+    $lastBrace = strrpos($contents, '}');
+
+    if ($lastBrace === false) {
+        echo "❌ Could not parse {$controllerName} — method not injected.\n";
+        return;
+    }
+
+    $updated = substr($contents, 0, $lastBrace) . $newMethod . "\n}\n";
+
+    file_put_contents($path, $updated);
+
+    echo "✔ Method '{$method}' injected into {$controllerName}\n";
+}
+
+
+// ============================================================
+// CREATE CONTROLLER (standalone)
+// ============================================================
+
+function handleCreateController($name)
+{
+    if (!$name) {
+        echo "❌ Usage: php stack create:controller {name}\n";
+        return;
+    }
+
+    $className = studlyCase($name) . 'Controller';
+    $path      = __DIR__ . '/app/Controllers/' . $className . '.php';
+
+    if (file_exists($path)) {
+        echo "⚠️  Controller already exists: {$className}\n";
+        return;
+    }
+
+    $template = <<<PHP
+<?php
+
+namespace Controllers;
+
+use App\Support\Query;
+
+/**
+ * ------------------------------------------------------------
+ * {$className}
+ * ------------------------------------------------------------
+ */
+class {$className} extends BaseController
+{
+    public function index()
+    {
+        return \$this->view('app.{$name}.index', [
+            'title' => '{$className}'
+        ], 'layouts.app');
+    }
+}
+PHP;
+
+    file_put_contents($path, $template);
+    echo "✔ Controller created: {$className}\n";
+}
+
+
+// ============================================================
+// DATABASE COMMANDS
+// ============================================================
+
+function handleDbCreate($name)
+{
+    if (!$name) {
+        echo "Usage: php stack db:create {name}\n";
+        return;
+    }
+
+    $dir = __DIR__ . '/build/database';
+
+    if (!is_dir($dir)) {
+        mkdir($dir, 0777, true);
+    }
+
+    $files    = glob($dir . '/*.php');
+    $next     = str_pad(count($files) + 1, 3, '0', STR_PAD_LEFT);
+    $filename = "{$next}_{$name}.php";
+    $path     = $dir . '/' . $filename;
+
+    $template = <<<PHP
+<?php
+
+return [
+    'up' => function (\$db) {
+
+        \$db->exec("
+            CREATE TABLE {$name} (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+
+                -- Add your columns here
+
+                -- Timestamps
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ");
+
+    },
+
+    'down' => function (\$db) {
+
+        \$db->exec("DROP TABLE IF EXISTS {$name}");
+
+    }
+];
+PHP;
+
+    file_put_contents($path, $template);
+    echo "✔ Migration created: {$filename}\n";
+}
+
+// ------------------------------------------------------------
+
+function handleDbApply()
+{
+    $db = getDb();
+
+    ensureMigrationTable($db);
+
+    $dir   = __DIR__ . '/build/database';
+    $files = glob($dir . '/*.php');
+
+    sort($files);
+
+    $ran = 0;
+
+    foreach ($files as $file) {
+        $name = basename($file);
+
+        if (migrationRan($db, $name)) {
+            continue;
+        }
+
+        echo "▶ Running: {$name}...\n";
+
+        $migration = require $file;
+        $migration['up']($db);
+
+        markMigration($db, $name);
+
+        $ran++;
+    }
+
+    echo $ran > 0 ? "✔ {$ran} migration(s) applied.\n" : "✔ Nothing to migrate.\n";
+}
+
+// ------------------------------------------------------------
+
+function handleDbRollback($target)
+{
+    if (!$target) {
+        echo "❌ Usage: php stack db:rollback {migration_filename}\n";
+        echo "   Example: php stack db:rollback 006_create_articles.php\n";
+        return;
+    }
+
+    $db  = getDb();
+    $dir = __DIR__ . '/build/database';
+
+    // Allow passing with or without .php
+    if (!str_ends_with($target, '.php')) {
+        $target .= '.php';
+    }
+
+    $path = $dir . '/' . $target;
+
+    if (!file_exists($path)) {
+        echo "❌ Migration file not found: {$target}\n";
+        return;
+    }
+
+    ensureMigrationTable($db);
+
+    if (!migrationRan($db, $target)) {
+        echo "⚠️  Migration has not been applied: {$target}\n";
+        return;
+    }
+
+    echo "▶ Rolling back: {$target}...\n";
+
+    $migration = require $path;
+    $migration['down']($db);
+
+    $stmt = $db->prepare("DELETE FROM schema_migrations WHERE migration = ?");
+    $stmt->execute([$target]);
+
+    echo "✔ Rolled back: {$target}\n";
+}
+
+// ------------------------------------------------------------
+
+function handleDbStatus()
+{
+    $db = getDb();
+
+    ensureMigrationTable($db);
+
+    $dir   = __DIR__ . '/build/database';
+    $files = glob($dir . '/*.php');
+
+    sort($files);
+
+    echo "\nMigration Status\n";
+    echo "--------------------------------------------------\n";
+
+    foreach ($files as $file) {
+        $name   = basename($file);
+        $status = migrationRan($db, $name) ? '✔' : '○';
+        echo "  [{$status}] {$name}\n";
+    }
+
+    echo "--------------------------------------------------\n\n";
+}
+
+// ------------------------------------------------------------
+
+function handleDbDescribe($args)
+{
+    $table = $args[0] ?? null;
+
+    if (!$table) {
+        echo "❌ Usage: php stack db:describe {table}\n";
+        return;
+    }
+
+    $db = getDb();
+
+    try {
+        $stmt    = $db->query("DESCRIBE `{$table}`");
+        $columns = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        if (!$columns) {
+            echo "⚠️  Table '{$table}' not found or empty.\n";
+            return;
+        }
+
+        echo "\nTable: {$table}\n";
+        echo "--------------------------------------------------\n";
+        printf("%-20s %-20s %-6s %-10s %-10s\n", 'Field', 'Type', 'Null', 'Key', 'Default');
+        echo "--------------------------------------------------\n";
+
+        foreach ($columns as $col) {
+            printf(
+                    "%-20s %-20s %-6s %-10s %-10s\n",
+                    $col['Field'],
+                    $col['Type'],
+                    $col['Null'],
+                    $col['Key'],
+                    $col['Default'] ?? ''
+            );
+        }
+
+        echo "--------------------------------------------------\n\n";
+
+    } catch (Exception $e) {
+        echo "❌ Error: " . $e->getMessage() . "\n";
+    }
+}
+
+
+// ============================================================
+// DB HELPERS
+// ============================================================
+
+function getDb()
+{
+    $config = require __DIR__ . '/config/database.php';
+
+    $dsn = "mysql:host={$config['host']};dbname={$config['dbname']};charset=utf8mb4";
+
+    try {
+        return new PDO($dsn, $config['user'], $config['password'], [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION
+        ]);
+    } catch (PDOException $e) {
+        echo "❌ Database connection failed:\n";
+        echo $e->getMessage() . "\n";
+        exit;
+    }
+}
+
+function ensureMigrationTable($db)
+{
+    $db->exec("
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            id         INT AUTO_INCREMENT PRIMARY KEY,
+            migration  VARCHAR(255),
+            run_at     DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    ");
+}
+
+function migrationRan($db, $name)
+{
+    $stmt = $db->prepare("SELECT COUNT(*) FROM schema_migrations WHERE migration = ?");
+    $stmt->execute([$name]);
+    return $stmt->fetchColumn() > 0;
+}
+
+function markMigration($db, $name)
+{
+    $stmt = $db->prepare("INSERT INTO schema_migrations (migration) VALUES (?)");
+    $stmt->execute([$name]);
+}
+
+
+// ============================================================
+// PACKAGE COMMANDS
+// ============================================================
+
+function handlePackageStatus()
+{
+    $packages = require __DIR__ . '/config/packages.php';
+
+    echo "\nPackage Status\n";
+    echo "--------------------------------------------------\n";
+
+    foreach ($packages as $key => $info) {
+        $package = $info['package'];
+        exec("composer show {$package} 2>&1", $output, $result);
+        $status = $result === 0 ? '[✔ Installed]' : '[ ] Missing  ';
+        echo "{$status}  {$package}\n";
+        echo "             → {$info['description']}\n\n";
+    }
+
+    echo "--------------------------------------------------\n\n";
+}
+
+function handlePackageInstall()
+{
+    $packages = require __DIR__ . '/config/packages.php';
+
+    echo "\nAvailable Packages\n";
+    echo "--------------------------------------------------\n";
+
+    $choices = [];
+    $i       = 1;
+
+    foreach ($packages as $key => $info) {
+        $package = $info['package'];
+        exec("composer show {$package} 2>&1", $output, $result);
+
+        if ($result === 0) continue;
+
+        echo "[{$i}] {$package}\n";
+        echo "    {$info['description']}\n\n";
+
+        $choices[$i] = $package;
+        $i++;
+    }
+
+    if (empty($choices)) {
+        echo "✔ All packages are already installed.\n\n";
+        return;
+    }
+
+    echo "Select packages to install (comma separated, or 'all'): ";
+    $input = trim(fgets(STDIN));
+
+    if ($input === 'all') {
+        foreach ($choices as $package) {
+            installPackage($package);
+        }
+        return;
+    }
+
+    foreach (array_map('trim', explode(',', $input)) as $choice) {
+        if (isset($choices[$choice])) {
+            installPackage($choices[$choice]);
+        }
+    }
+
+    echo "\n✔ Done.\n";
+}
+
+function installPackage($package)
+{
+    echo "\nInstalling {$package}...\n";
+    passthru("composer require {$package}");
+    echo "✔ Installed {$package}\n";
+}
+
+
+// ============================================================
+// EMAIL COMMANDS
+// ============================================================
+
+function handleEmailTest($options)
+{
+    $options = parseOptions($options);
+
+    $to      = $options['to']      ?? null;
+    $subject = $options['subject'] ?? 'StackCTL Test Email';
+
+    if (!$to) {
+        echo "❌ Missing required option: -to=email@example.com\n";
+        return;
+    }
+
+    $configPath = __DIR__ . '/config/mail.php';
+    $config     = require $configPath;
+
+    if (missingMailConfig($config)) {
+        echo "\nMail configuration incomplete. Let's fix that.\n\n";
+        $config = promptMailConfig($config);
+        saveMailConfig($configPath, $config);
+    }
+
+    if (!ensurePackage('mailer')) return;
+
+    sendTestEmail($config, $to, $subject);
+}
+
+function handleEmailConfig()
+{
+    $configPath = __DIR__ . '/config/mail.php';
+    $config     = require $configPath;
+
+    echo "\nMail Configuration\n";
+    echo "--------------------------------------------------\n";
+    echo "Press ENTER to keep current value\n\n";
+
+    $config = promptMailConfig($config);
+
+    echo "\nSave changes? (y/n): ";
+    $confirm = trim(fgets(STDIN));
+
+    if (strtolower($confirm) !== 'y') {
+        echo "Aborted.\n";
+        return;
+    }
+
+    saveMailConfig($configPath, $config);
+    echo "✔ Mail configuration updated.\n\n";
+}
+
+function missingMailConfig($config)
+{
+    foreach (['host', 'port', 'username', 'password', 'from_email', 'from_name'] as $key) {
+        if (empty($config[$key])) return true;
+    }
+    return false;
+}
+
+function promptMailConfig($config)
+{
+    $config['host']       = prompt("SMTP Host",              $config['host']       ?? '');
+    $config['port']       = prompt("SMTP Port",              $config['port']       ?? '587');
+    $config['encryption'] = prompt("Encryption (tls/ssl)",   $config['encryption'] ?? 'tls');
+    $config['username']   = prompt("SMTP Username",          $config['username']   ?? '');
+    $config['password']   = prompt("SMTP Password",          '');
+    $config['from_email'] = prompt("From Email",             $config['from_email'] ?? '');
+    $config['from_name']  = prompt("From Name",              $config['from_name']  ?? 'StackCTL');
+    return $config;
+}
+
+function saveMailConfig($path, $config)
+{
+    file_put_contents($path, "<?php\n\nreturn " . var_export($config, true) . ";\n");
+    echo "\n✔ Mail configuration saved.\n\n";
+}
+
+function sendTestEmail($config, $to, $subject)
+{
+    require_once __DIR__ . '/vendor/autoload.php';
+
+    $mail = new PHPMailer\PHPMailer\PHPMailer(true);
+
+    try {
+        $mail->isSMTP();
+        $mail->Host       = $config['host'];
+        $mail->SMTPAuth   = true;
+        $mail->Username   = $config['username'];
+        $mail->Password   = $config['password'];
+        $mail->SMTPSecure = $config['encryption'];
+        $mail->Port       = $config['port'];
+
+        $mail->setFrom($config['from_email'], $config['from_name']);
+        $mail->addAddress($to);
+        $mail->Subject = $subject;
+        $mail->Body    = 'This is a test email from StackCTL.';
+
+        $mail->send();
+        echo "✔ Email sent successfully to {$to}\n";
+
+    } catch (Exception $e) {
+        echo "❌ Email failed: {$mail->ErrorInfo}\n";
+    }
+}
+
+
+// ============================================================
+// SHARED HELPERS
+// ============================================================
+
+function readableTitle($string)
+{
+    return ucwords(str_replace(['-', '_'], ' ', $string));
+}
+
+function studlyCase($string)
+{
+    return str_replace(' ', '', ucwords(str_replace(['-', '_'], ' ', $string)));
+}
+
+function camelToKebab($string)
+{
+    return strtolower(preg_replace('/[A-Z]/', '-$0', lcfirst($string)));
+}
+
+/**
+ * Basic singularize — handles common English patterns.
+ * Not a linguistics engine, just covers 90% of real cases.
+ */
+function singularize($word)
+{
+    $irregulars = [
+            'people'   => 'person',
+            'men'      => 'man',
+            'women'    => 'woman',
+            'children' => 'child',
+            'teeth'    => 'tooth',
+            'feet'     => 'foot',
+            'mice'     => 'mouse',
+            'geese'    => 'goose',
+    ];
+
+    if (isset($irregulars[$word])) {
+        return $irregulars[$word];
+    }
+
+    // ies → y (categories → category)
+    if (str_ends_with($word, 'ies')) {
+        return substr($word, 0, -3) . 'y';
+    }
+
+    // ses/xes/zes/ches/shes → remove es
+    if (preg_match('/(s|x|z|ch|sh)es$/', $word)) {
+        return substr($word, 0, -2);
+    }
+
+    // s → remove s (articles → article)
+    if (str_ends_with($word, 's') && !str_ends_with($word, 'ss')) {
+        return substr($word, 0, -1);
+    }
+
+    return $word;
+}
+
+function prompt($label, $default = '')
+{
+    echo "{$label}" . ($default ? " [{$default}]" : "") . ": ";
+    $input = trim(fgets(STDIN));
+    return $input !== '' ? $input : $default;
+}
+
+function parseOptions($argv)
+{
+    $options = [];
+    $count   = count($argv);
+
+    for ($i = 0; $i < $count; $i++) {
+        if (str_starts_with($argv[$i], '-')) {
+            // Support -key=value format
+            if (str_contains($argv[$i], '=')) {
+                [$key, $value]   = explode('=', ltrim($argv[$i], '-'), 2);
+                $options[$key]   = $value;
+            } elseif (isset($argv[$i + 1]) && !str_starts_with($argv[$i + 1], '-')) {
+                $options[ltrim($argv[$i], '-')] = $argv[$i + 1];
+                $i++;
+            } else {
+                $options[ltrim($argv[$i], '-')] = true;
+            }
+        }
+    }
+
+    return $options;
+}
+
+function ensurePackage($key)
+{
+    $packages = require __DIR__ . '/config/packages.php';
+
+    if (!isset($packages[$key])) return true;
+
+    $package     = $packages[$key]['package'];
+    $description = $packages[$key]['description'];
+
+    exec("composer show {$package} 2>&1", $output, $result);
+
+    if ($result === 0) return true;
+
+    echo "\n⚠️  Required package missing: {$package}\n";
+    echo "   → {$description}\n\n";
+    echo "Install now? (y/n): ";
+
+    $line = trim(fgets(fopen("php://stdin", "r")));
+
+    if (strtolower($line) !== 'y') {
+        echo "Aborted.\n";
+        return false;
+    }
+
+    passthru("composer require {$package}");
+    return true;
+}

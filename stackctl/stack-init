@@ -1,0 +1,475 @@
+#!/usr/bin/env php
+<?php
+
+/**
+ * ============================================================
+ * StackCTL — Init Module
+ * ============================================================
+ *
+ * File: /stackcli/stack-init
+ *
+ * Interactive setup wizard for new StackCTL projects.
+ * Walks through all configuration options step by step,
+ * tests connections live, and optionally runs migrations.
+ *
+ * Usage:
+ *   php stack init
+ *
+ * ============================================================
+ */
+
+// ------------------------------------------------------------
+// Help mode — triggered by: php stack help init
+// ------------------------------------------------------------
+if (defined('STACK_HELP_ONLY')) {
+    cliHeader();
+
+    echo "  Init Command\n";
+    echo "  " . str_repeat('─', 52) . "\n\n";
+    echo "  php stack init\n\n";
+    echo "  Walks you through setting up a new StackCTL project:\n\n";
+    echo "    Step 1 — App configuration (name, url, environment, timezone)\n";
+    echo "    Step 2 — Database setup (engine, host, credentials, live test)\n";
+    echo "    Step 3 — Auth settings (registration, verification, 2FA, remember me)\n";
+    echo "    Step 4 — Mail setup (SMTP credentials, skippable)\n";
+    echo "    Step 5 — Run initial migrations\n\n";
+    echo "  All config files are written automatically.\n";
+    echo "  You can re-run init at any time to update settings.\n\n";
+    echo "  " . str_repeat('-', 56) . "\n\n";
+    return;
+}
+
+// ------------------------------------------------------------
+// Entry point
+// ------------------------------------------------------------
+handleInit();
+
+
+// ============================================================
+// INIT
+// ============================================================
+
+function handleInit(): void
+{
+    cliHeader();
+
+    echo "  Welcome to StackCTL Setup\n";
+    echo "  This wizard will configure your project step by step.\n";
+    echo "  Press ENTER to accept the default value shown in [brackets].\n";
+    cliDivider();
+
+    // Step 1 — App
+    cliStep(1, 'Application Configuration');
+    $appConfig = setupApp();
+
+    // Step 2 — Database
+    cliStep(2, 'Database Configuration');
+    $dbConfig = setupDatabase();
+
+    // Step 3 — Auth
+    cliStep(3, 'Authentication Settings');
+    $authConfig = setupAuth();
+
+    // Step 4 — Mail
+    cliStep(4, 'Mail Configuration');
+    $mailConfig = setupMail();
+
+    // Step 5 — Migrations
+    cliStep(5, 'Database Migrations');
+    setupMigrations($dbConfig);
+
+    // Done
+    echo "\n";
+    cliDivider();
+    cliSuccess("StackCTL setup complete!");
+    echo "\n";
+    echo "  Your project is configured and ready.\n";
+    echo "  Start your server:  php -S localhost:8000 -t public\n\n";
+}
+
+
+// ============================================================
+// STEP 1 — APP CONFIGURATION
+// ============================================================
+
+function setupApp(): array
+{
+    $current = readConfig('app');
+
+    $name     = cliPrompt('App name',  $current['name']     ?? 'StackCTL App');
+    $env      = cliChoice('Environment', [
+            'local'      => 'Local (development)',
+            'production' => 'Production',
+    ]);
+    $url      = cliPrompt('App URL',   $current['url']      ?? 'http://localhost:8000');
+    $timezone = cliPrompt('Timezone',  $current['timezone'] ?? 'America/Chicago');
+
+    // Preserve logo and ui settings from existing config — we don't prompt for these
+    $logo = $current['logo'] ?? [
+            'main' => '/public/assets/img/stackctl-logo.svg',
+            'icon' => '/public/assets/img/stackctl-icon.svg',
+    ];
+    $ui = $current['ui'] ?? [
+            'tailwind_cdn' => true,
+    ];
+
+    // Write a clean, human-readable config/app.php (not var_export)
+    $envStr      = var_export($env, true);
+    $nameStr     = var_export($name, true);
+    $urlStr      = var_export($url, true);
+    $timezoneStr = var_export($timezone, true);
+    $debugStr    = $env === 'local' ? 'true' : 'false';
+    $logoMain    = var_export($logo['main'], true);
+    $logoIcon    = var_export($logo['icon'], true);
+    $tailwind    = ($ui['tailwind_cdn'] ?? true) ? 'true' : 'false';
+
+    $contents = <<<PHP
+<?php
+
+return [
+
+    // --------------------------------------------------
+    // Core Application Settings
+    // --------------------------------------------------
+    'name'     => {$nameStr},
+    'env'      => {$envStr},
+    'debug'    => {$debugStr},
+    'timezone' => {$timezoneStr},
+
+    // Base URL (used for links, emails, redirects)
+    'url' => {$urlStr},
+
+    // Logo paths (relative to project root)
+    'logo' => [
+        'main' => {$logoMain},
+        'icon' => {$logoIcon},
+    ],
+
+    // --------------------------------------------------
+    // UI Settings
+    // --------------------------------------------------
+    'ui' => [
+        'tailwind_cdn' => {$tailwind},
+    ],
+
+];
+PHP;
+
+    file_put_contents(STACK_ROOT . '/config/app.php', $contents);
+    cliSuccess("app config saved.");
+
+    $config = [
+            'name'     => $name,
+            'env'      => $env,
+            'debug'    => $env === 'local',
+            'timezone' => $timezone,
+            'url'      => $url,
+            'logo'     => $logo,
+            'ui'       => $ui,
+    ];
+
+    return $config;
+}
+
+
+// ============================================================
+// STEP 2 — DATABASE CONFIGURATION
+// ============================================================
+
+function setupDatabase(): array
+{
+    $current = readConfig('database');
+
+    // Choose engine
+    $engine = cliChoice('Database engine', [
+            'mysql'  => 'MySQL / MariaDB',
+            'pgsql'  => 'PostgreSQL',
+            'sqlite' => 'SQLite (no server needed — great for local dev)',
+    ]);
+
+    $config = ['engine' => $engine];
+
+    if ($engine === 'sqlite') {
+        $config['path'] = cliPrompt(
+                'SQLite file path',
+                $current['path'] ?? STACK_ROOT . '/database.sqlite'
+        );
+
+        // Create the file if it doesn't exist
+        if (!file_exists($config['path'])) {
+            touch($config['path']);
+            cliSuccess("SQLite file created: {$config['path']}");
+        }
+
+    } else {
+        $defaultPort = $engine === 'pgsql' ? '5432' : '3306';
+
+        $config['host']     = cliPrompt('Host',          $current['host']     ?? 'localhost');
+        $config['port']     = cliPrompt('Port',          $current['port']     ?? $defaultPort);
+        $config['dbname']   = cliPrompt('Database name', $current['dbname']   ?? '');
+        $config['user']     = cliPrompt('Username',      $current['user']     ?? 'root');
+        $config['password'] = cliPrompt('Password',      '');
+    }
+
+    // Test the connection live
+    echo "\n  Testing connection...\n";
+
+    try {
+        getDb($config);
+        cliSuccess("Database connection successful!");
+    } catch (Throwable $e) {
+        echo "\n";
+        cliError("Connection failed: " . $e->getMessage());
+        echo "\n  Would you like to re-enter your database credentials?\n";
+
+        if (cliConfirm('Try again?')) {
+            return setupDatabase();
+        }
+
+        echo "\n  Saving config anyway — fix credentials later in config/database.php\n";
+    }
+
+    writeConfig('database', $config);
+    cliSuccess("database config saved.");
+
+    return $config;
+}
+
+
+// ============================================================
+// STEP 3 — AUTH SETTINGS
+// ============================================================
+
+function setupAuth(): array
+{
+    $current = readConfig('auth');
+
+    echo "\n  Configure authentication features.\n\n";
+
+    $config = [];
+
+    $config['allow_registration'] = cliConfirm(
+            'Allow user registration?',
+            $current['allow_registration'] ?? true
+    );
+
+    $config['verify_email'] = cliConfirm(
+            'Require email verification?',
+            $current['verify_email'] ?? false
+    );
+
+    $config['remember_me'] = cliConfirm(
+            'Enable Remember Me?',
+            $current['remember_me'] ?? true
+    );
+
+    $config['mfa_enabled'] = cliConfirm(
+            'Enable MFA / 2FA (email OTP)?',
+            $current['mfa_enabled'] ?? false
+    );
+
+    if ($config['mfa_enabled']) {
+        $config['mfa_expiration_minutes'] = (int) cliPrompt(
+                'MFA code expiration (minutes)',
+                (string) ($current['mfa_expiration_minutes'] ?? 5)
+        );
+    } else {
+        $config['mfa_expiration_minutes'] = $current['mfa_expiration_minutes'] ?? 5;
+    }
+
+    // Preserve keys we don't prompt for
+    $driver    = var_export($current['driver']     ?? 'local', true);
+    $mfaDriver = var_export($current['mfa_driver'] ?? 'email', true);
+
+    $allowReg  = $config['allow_registration']    ? 'true' : 'false';
+    $verify    = $config['verify_email']           ? 'true' : 'false';
+    $remember  = $config['remember_me']            ? 'true' : 'false';
+    $mfa       = $config['mfa_enabled']            ? 'true' : 'false';
+    $mfaExp    = $config['mfa_expiration_minutes'];
+
+    $contents = <<<PHP
+<?php
+
+return [
+
+    // --------------------------------------------------
+    // Core Driver
+    // --------------------------------------------------
+    'driver' => {$driver},
+
+    // --------------------------------------------------
+    // Allow Registration
+    // --------------------------------------------------
+    'allow_registration' => {$allowReg},
+
+    // --------------------------------------------------
+    // Email Verification
+    // --------------------------------------------------
+    'verify_email' => {$verify},
+
+    // --------------------------------------------------
+    // MFA / Two-Factor Authentication
+    // --------------------------------------------------
+    'mfa_enabled'            => {$mfa},
+    'mfa_driver'             => {$mfaDriver},
+    'mfa_expiration_minutes' => {$mfaExp},
+
+    // --------------------------------------------------
+    // Remember Me
+    // --------------------------------------------------
+    'remember_me' => {$remember},
+
+];
+PHP;
+
+    file_put_contents(STACK_ROOT . '/config/auth.php', $contents);
+    cliSuccess("auth config saved.");
+
+    return $config;
+}
+
+
+// ============================================================
+// STEP 4 — MAIL CONFIGURATION
+// ============================================================
+
+function setupMail(): array
+{
+    $current = readConfig('mail');
+
+    echo "\n  Mail is used for password resets, email verification, and OTP.\n";
+
+    if (!cliConfirm('Configure mail now?', true)) {
+        cliInfo("Skipping mail setup. Configure later in config/mail.php");
+        return $current;
+    }
+
+    // Check if PHPMailer is installed
+    if (!packageInstalled('phpmailer/phpmailer')) {
+        echo "\n";
+        cliWarn("PHPMailer is not installed.");
+        echo "  Mail features require phpmailer/phpmailer.\n\n";
+
+        if (cliConfirm('Install PHPMailer now?')) {
+            installPackage('phpmailer/phpmailer');
+        } else {
+            cliInfo("Skipping mail setup — install PHPMailer later with: composer require phpmailer/phpmailer");
+            return $current;
+        }
+    }
+
+    echo "\n";
+
+    $config = [];
+
+    $config['host']       = cliPrompt('SMTP Host',           $current['host']       ?? '');
+    $config['port']       = cliPrompt('SMTP Port',           $current['port']       ?? '587');
+    $config['encryption'] = cliChoice('Encryption', [
+            'tls'  => 'TLS (recommended)',
+            'ssl'  => 'SSL',
+            'none' => 'None',
+    ]);
+    $config['username']   = cliPrompt('SMTP Username',       $current['username']   ?? '');
+    $config['password']   = cliPrompt('SMTP Password',       '');
+    $config['from_email'] = cliPrompt('From Email',          $current['from_email'] ?? '');
+    $config['from_name']  = cliPrompt('From Name',           $current['from_name']  ?? 'StackCTL');
+
+    writeConfig('mail', $config);
+    cliSuccess("mail config saved.");
+
+    // Offer a test email
+    if (cliConfirm('Send a test email now?', false)) {
+        $to = cliPrompt('Send test to');
+        sendTestEmail($config, $to);
+    }
+
+    return $config;
+}
+
+function sendTestEmail(array $config, string $to): void
+{
+    $autoload = STACK_ROOT . '/vendor/autoload.php';
+
+    if (!file_exists($autoload)) {
+        cliError("vendor/autoload.php not found. Run 'composer install' first.");
+        return;
+    }
+
+    require_once $autoload;
+
+    try {
+        $mail = new PHPMailer\PHPMailer\PHPMailer(true);
+        $mail->isSMTP();
+        $mail->Host       = $config['host'];
+        $mail->SMTPAuth   = true;
+        $mail->Username   = $config['username'];
+        $mail->Password   = $config['password'];
+        $mail->SMTPSecure = $config['encryption'] !== 'none' ? $config['encryption'] : '';
+        $mail->Port       = (int) $config['port'];
+        $mail->setFrom($config['from_email'], $config['from_name']);
+        $mail->addAddress($to);
+        $mail->Subject = 'StackCTL Test Email';
+        $mail->Body    = 'Your StackCTL mail configuration is working correctly.';
+        $mail->send();
+        cliSuccess("Test email sent to {$to}");
+    } catch (Throwable $e) {
+        cliError("Email failed: " . $e->getMessage());
+    }
+}
+
+
+// ============================================================
+// STEP 5 — MIGRATIONS
+// ============================================================
+
+function setupMigrations(array $dbConfig): void
+{
+    $dir   = STACK_ROOT . '/build/database';
+    $files = glob($dir . '/*.php') ?: [];
+
+    if (empty($files)) {
+        cliInfo("No migration files found — skipping.");
+        return;
+    }
+
+    echo "\n  Found " . count($files) . " migration file(s).\n\n";
+
+    if (!cliConfirm('Run all pending migrations now?')) {
+        cliInfo("Skipping. Run 'php stack db:apply' when ready.");
+        return;
+    }
+
+    $db = getDb($dbConfig);
+    ensureMigrationTable($db);
+
+    sort($files);
+    $ran = 0;
+
+    echo "\n";
+
+    foreach ($files as $file) {
+        $name = basename($file);
+
+        if (migrationRan($db, $name)) {
+            echo "  [✔] {$name} (already applied)\n";
+            continue;
+        }
+
+        echo "  [▶] Running: {$name}...\n";
+
+        try {
+            $migration = require $file;
+            $migration['up']($db);
+            markMigration($db, $name);
+            echo "  [✔] Done.\n";
+            $ran++;
+        } catch (Throwable $e) {
+            cliError("Failed on {$name}: " . $e->getMessage());
+            echo "  Stopping. Fix the error and re-run 'php stack db:apply'.\n\n";
+            return;
+        }
+    }
+
+    echo "\n";
+    cliSuccess("{$ran} migration(s) applied.");
+}

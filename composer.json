@@ -1,0 +1,74 @@
+{
+  "name": "vendor_name/stackctl",
+  "description": "Lightweight PHP framework focused on speed, simplicity, and full control.",
+  "type": "project",
+  "license": "proprietary",
+  "minimum-stability": "stable",
+  "prefer-stable": true,
+
+  "authors": [
+    {
+      "name": "Agent0",
+      "email": "agent0@zeroctl.com"
+    }
+  ],
+
+  "require": {
+    "phpmailer/phpmailer": "^6.9"
+  },
+
+  "require-dev": {
+  },
+
+  "autoload": {
+    "psr-4": {
+      "App\\": "app/",
+      "Core\\": "app/Core/",
+      "Services\\": "app/Services/",
+      "Controllers\\": "app/Controllers/",
+      "Helpers\\": "app/Helpers/"
+    },
+    "files": [
+      "app/Helpers/functions.php"
+    ]
+  },
+
+  "scripts": {
+    "serve": "php -S localhost:8000 -t public"
+  },
+
+  "_notes": {
+    "optional_packages": {
+      "payments": {
+        "stripe": "stripe/stripe-php"
+      },
+      "email": {
+        "phpmailer": "phpmailer/phpmailer"
+      },
+      "communication": {
+        "twilio": "twilio/sdk"
+      },
+      "documents": {
+        "dompdf": "dompdf/dompdf"
+      },
+      "media": {
+        "ffmpeg": "php-ffmpeg/php-ffmpeg (requires system FFmpeg)"
+      },
+      "http": {
+        "guzzle": "guzzlehttp/guzzle"
+      },
+      "utilities": {
+        "uuid": "ramsey/uuid"
+      },
+      "env": {
+        "dotenv": "vlucas/phpdotenv"
+      },
+      "logging": {
+        "monolog": "monolog/monolog"
+      },
+      "security": {
+        "totp": "robthree/twofactorauth (required for app/TOTP MFA)"
+      }
+    }
+  }
+}

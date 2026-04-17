@@ -1,0 +1,727 @@
+#!/usr/bin/env php
+<?php
+
+/**
+ * ============================================================
+ * StackCTL — Resources Module
+ * ============================================================
+ *
+ * File: /stackcli/stack-resources
+ *
+ * Handles all scaffolding commands:
+ *
+ *   php stack create:resource {name}  Full resource scaffold
+ *   php stack create:page {name}      Add a view + update controller
+ *   php stack create:controller {name} Standalone controller
+ *
+ * ============================================================
+ */
+
+// ------------------------------------------------------------
+// Help mode — triggered by: php stack help create
+// ------------------------------------------------------------
+if (defined('STACK_HELP_ONLY')) {
+    cliHeader();
+
+    echo "  Scaffolding Commands\n";
+    echo "  " . str_repeat('─', 52) . "\n\n";
+
+    echo "  " . cliCommand('php stack create:resource {name}', 'Scaffold a complete resource');
+    echo "      Generates: controller, index view, form view, migration\n";
+    echo "      Example:   php stack create:resource articles\n\n";
+
+    echo "  " . cliCommand('php stack create:page {name}', 'Add a single view (dot notation)');
+    echo "      Injects method into existing controller if found.\n";
+    echo "      Example:   php stack create:page articles.adminPanel\n\n";
+
+    echo "  " . cliCommand('php stack create:controller {name}', 'Create a standalone controller');
+    echo "      Example:   php stack create:controller reports\n\n";
+
+    echo "  " . str_repeat('-', 56) . "\n\n";
+    return;
+}
+
+// ------------------------------------------------------------
+// Command Dispatcher
+// ------------------------------------------------------------
+switch ($command) {
+
+    case 'create:resource':
+        handleCreateResource($args[0] ?? null);
+        break;
+
+    case 'create:page':
+        handleCreatePage($args[0] ?? null);
+        break;
+
+    case 'create:controller':
+        handleCreateController($args[0] ?? null);
+        break;
+
+    default:
+        cliError("Unknown create command: '{$command}'");
+        echo "  Run 'php stack help create' to see available commands.\n\n";
+        exit(1);
+}
+
+
+// ============================================================
+// CREATE:RESOURCE
+// ============================================================
+
+/**
+ * Scaffold a complete resource in one command.
+ *
+ * Generates:
+ *   - Controller with index, form, save, delete methods
+ *   - index view  (page header, breadcrumbs, card, table)
+ *   - form view   (create/edit, auto-detects mode)
+ *   - migration   (standard columns pre-filled)
+ *   - Route suggestions printed to terminal
+ *
+ * Usage:
+ *   php stack create:resource articles
+ *   php stack create:resource bookings
+ */
+function handleCreateResource(?string $name): void
+{
+    if (!$name) {
+        cliError("Resource name is required.");
+        echo "  Usage: php stack create:resource {name}\n";
+        echo "  Example: php stack create:resource articles\n\n";
+        return;
+    }
+
+    $name      = strtolower($name);
+    $className = studlyCase($name) . 'Controller';
+    $singular  = singularize($name);
+    $title     = readableTitle($name);
+
+    echo "\n";
+    cliHeader();
+    echo "  Scaffolding resource: {$name}\n";
+    echo "  " . str_repeat('-', 48) . "\n\n";
+
+    createResourceController($className, $name, $singular, $title);
+    createResourceIndexView($name, $singular, $title);
+    createResourceFormView($name, $singular, $title);
+    createResourceMigration($name);
+    suggestResourceRoutes($name, $className);
+
+    echo "\n";
+    cliSuccess("Resource '{$name}' scaffolded successfully.");
+    echo "\n";
+}
+
+// ------------------------------------------------------------
+
+function createResourceController(string $className, string $name, string $singular, string $title): void
+{
+    $path = STACK_ROOT . '/app/Controllers/' . $className . '.php';
+
+    if (file_exists($path)) {
+        cliWarn("Controller already exists: {$className}");
+        return;
+    }
+
+    $template = <<<PHP
+<?php
+
+namespace Controllers;
+
+use App\Support\Query;
+
+/**
+ * ------------------------------------------------------------
+ * {$className}
+ * ------------------------------------------------------------
+ * Handles all actions for the {$name} resource.
+ *
+ * Routes (suggested):
+ *   GET  /{$name}              → index()   List all {$name}
+ *   GET  /{$name}/form         → form()    Create form
+ *   GET  /{$name}/form/{{id}}    → form()    Edit form
+ *   POST /{$name}/save         → save()    Create or update
+ *   POST /{$name}/delete/{{id}}  → delete()  Delete a record
+ * ------------------------------------------------------------
+ */
+class {$className} extends BaseController
+{
+    /**
+     * List all {$name}.
+     */
+    public function index()
+    {
+        \${$name} = Query::table('{$name}')
+            ->orderBy('created_at', 'DESC')
+            ->get();
+
+        return \$this->render('app.{$name}.index', [
+            'title'   => '{$title}',
+            '{$name}' => \${$name},
+        ], 'layouts.app');
+    }
+
+    /**
+     * Show the create or edit form.
+     * If \$id is provided, loads the existing record for editing.
+     */
+    public function form(\$id = null)
+    {
+        \${$singular} = \$id
+            ? Query::table('{$name}')->find((int)\$id)
+            : null;
+
+        return \$this->render('app.{$name}.form', [
+            'title'       => \$id ? 'Edit {$title}' : 'New {$title}',
+            '{$singular}' => \${$singular},
+        ], 'layouts.app');
+    }
+
+    /**
+     * Save a new or updated {$singular}.
+     * Detects create vs update based on presence of 'id' in POST.
+     */
+    public function save()
+    {
+        \$id = !empty(\$_POST['id']) ? (int)\$_POST['id'] : null;
+
+        // TODO: Add validation
+        // \$validator = new \Core\Validator(\$_POST);
+        // if (!\$validator->validate(['name' => 'required|string'])) {
+        //     flash('errors', \$validator->errors());
+        //     \$_SESSION['_old'] = \$_POST;
+        //     header('Location: /{$name}/form' . (\$id ? "/{\$id}" : ''));
+        //     exit;
+        // }
+
+        \$data = [
+            'name'       => trim(\$_POST['name'] ?? ''),
+            'created_by' => auth('id'),
+        ];
+
+        if (\$id) {
+            Query::table('{$name}')->where('id', \$id)->update(\$data);
+            flash('success', '{$title} updated successfully.');
+        } else {
+            Query::table('{$name}')->insert(\$data);
+            flash('success', '{$title} created successfully.');
+        }
+
+        header('Location: /{$name}');
+        exit;
+    }
+
+    /**
+     * Delete a {$singular} by ID.
+     */
+    public function delete(\$id)
+    {
+        Query::table('{$name}')->where('id', (int)\$id)->delete();
+        flash('success', '{$title} deleted.');
+        header('Location: /{$name}');
+        exit;
+    }
+}
+PHP;
+
+    file_put_contents($path, $template);
+    cliSuccess("Controller created: app/Controllers/{$className}.php");
+}
+
+// ------------------------------------------------------------
+
+function createResourceIndexView(string $name, string $singular, string $title): void
+{
+    $dir  = STACK_ROOT . '/resources/views/app/' . $name;
+    $path = $dir . '/index.php';
+
+    if (!is_dir($dir)) {
+        mkdir($dir, 0755, true);
+        cliDir("resources/views/app/{$name}");
+    }
+
+    if (file_exists($path)) {
+        cliWarn("View already exists: app/{$name}/index");
+        return;
+    }
+
+    $template = <<<HTML
+<div class="space-y-6">
+
+    <!-- Page Header -->
+    <div class="flex items-center justify-between">
+        <div>
+            <h1 class="text-2xl font-semibold text-gray-800 dark:text-gray-100">
+                {$title}
+            </h1>
+            <p class="text-sm text-gray-500 dark:text-gray-400">
+                Manage all {$name}.
+            </p>
+        </div>
+        <a href="/{$name}/form" class="btn btn-primary">
+            + New {$title}
+        </a>
+    </div>
+
+    <!-- Breadcrumbs -->
+    <nav class="text-sm text-gray-500 dark:text-gray-400">
+        <a href="/dashboard" class="hover:underline">Dashboard</a>
+        <span class="mx-1">/</span>
+        <span class="text-gray-700 dark:text-gray-200">{$title}</span>
+    </nav>
+
+    <!-- Card -->
+    <div class="card">
+
+        <!-- Card Header -->
+        <div class="flex items-center justify-between mb-4">
+            <h2 class="text-lg font-semibold text-gray-800 dark:text-gray-100">
+                All {$title}
+            </h2>
+        </div>
+
+        <!-- Table -->
+        <?php if (empty(\${$name})): ?>
+            <p class="text-sm text-muted">No {$name} found.</p>
+        <?php else: ?>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm text-left">
+                    <thead class="text-xs uppercase text-gray-500 dark:text-gray-400 border-b dark:border-gray-700">
+                        <tr>
+                            <th class="py-3 pr-4">Name</th>
+                            <th class="py-3 pr-4">Created</th>
+                            <th class="py-3 text-right">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                        <?php foreach (\${$name} as \${$singular}): ?>
+                            <tr class="hover:bg-gray-50 dark:hover:bg-gray-700 transition">
+                                <td class="py-3 pr-4 font-medium text-gray-800 dark:text-gray-100">
+                                    <?= e(\${$singular}->name) ?>
+                                </td>
+                                <td class="py-3 pr-4 text-muted">
+                                    <?= e(\${$singular}->created_at) ?>
+                                </td>
+                                <td class="py-3 text-right space-x-2">
+                                    <a href="/{$name}/form/<?= \${$singular}->id ?>"
+                                       class="btn btn-secondary text-xs">
+                                        Edit
+                                    </a>
+                                    <form method="POST"
+                                          action="/{$name}/delete/<?= \${$singular}->id ?>"
+                                          class="inline"
+                                          onsubmit="return confirm('Delete this {$singular}?')">
+                                        <?= csrf_field() ?>
+                                        <button type="submit" class="btn btn-danger text-xs">
+                                            Delete
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php endif; ?>
+
+        <!-- Card Footer -->
+        <div class="mt-4 pt-4 border-t dark:border-gray-700 text-xs text-muted">
+            <?= count(\${$name}) ?> record(s) found.
+        </div>
+
+    </div>
+
+</div>
+HTML;
+
+    file_put_contents($path, $template);
+    cliSuccess("View created: resources/views/app/{$name}/index.php");
+}
+
+// ------------------------------------------------------------
+
+function createResourceFormView(string $name, string $singular, string $title): void
+{
+    $dir  = STACK_ROOT . '/resources/views/app/' . $name;
+    $path = $dir . '/form.php';
+
+    if (file_exists($path)) {
+        cliWarn("View already exists: app/{$name}/form");
+        return;
+    }
+
+    $template = <<<HTML
+<?php \$editing = isset(\${$singular}) && \${$singular}; ?>
+
+<div class="space-y-6">
+
+    <!-- Page Header -->
+    <div class="flex items-center justify-between">
+        <div>
+            <h1 class="text-2xl font-semibold text-gray-800 dark:text-gray-100">
+                <?= \$editing ? 'Edit {$title}' : 'New {$title}' ?>
+            </h1>
+            <p class="text-sm text-gray-500 dark:text-gray-400">
+                <?= \$editing ? 'Update the details below.' : 'Fill in the details below.' ?>
+            </p>
+        </div>
+        <a href="/{$name}" class="btn btn-secondary">
+            &larr; Back
+        </a>
+    </div>
+
+    <!-- Breadcrumbs -->
+    <nav class="text-sm text-gray-500 dark:text-gray-400">
+        <a href="/dashboard" class="hover:underline">Dashboard</a>
+        <span class="mx-1">/</span>
+        <a href="/{$name}" class="hover:underline">{$title}</a>
+        <span class="mx-1">/</span>
+        <span class="text-gray-700 dark:text-gray-200">
+            <?= \$editing ? 'Edit' : 'New' ?>
+        </span>
+    </nav>
+
+    <!-- Card -->
+    <div class="card">
+
+        <h2 class="text-lg font-semibold text-gray-800 dark:text-gray-100 mb-6">
+            <?= \$editing ? 'Edit {$title}' : 'Create {$title}' ?>
+        </h2>
+
+        <form method="POST" action="/{$name}/save" class="space-y-5">
+            <?= csrf_field() ?>
+
+            <?php if (\$editing): ?>
+                <input type="hidden" name="id" value="<?= \${$singular}->id ?>">
+            <?php endif; ?>
+
+            <!-- Name Field -->
+            <?php \$errors = errors(); ?>
+            <div>
+                <label class="label text-gray-700 dark:text-gray-300">
+                    Name
+                </label>
+                <input type="text"
+                       name="name"
+                       value="<?= e(\$editing ? \${$singular}->name : old('name')) ?>"
+                       class="input <?= has_error(\$errors, 'name') ?>"
+                       placeholder="Enter name...">
+                <?= error(\$errors, 'name') ?>
+            </div>
+
+            <!-- TODO: Add more fields here -->
+
+            <!-- Actions -->
+            <div class="pt-4 border-t dark:border-gray-700 flex items-center gap-3">
+                <button type="submit" class="btn btn-primary">
+                    <?= \$editing ? 'Update {$title}' : 'Create {$title}' ?>
+                </button>
+                <a href="/{$name}" class="btn btn-secondary">
+                    Cancel
+                </a>
+            </div>
+
+        </form>
+
+    </div>
+
+</div>
+HTML;
+
+    file_put_contents($path, $template);
+    cliSuccess("View created: resources/views/app/{$name}/form.php");
+}
+
+// ------------------------------------------------------------
+
+function createResourceMigration(string $name): void
+{
+    $dir = STACK_ROOT . '/build/database';
+
+    if (!is_dir($dir)) {
+        mkdir($dir, 0755, true);
+        cliDir('build/database');
+    }
+
+    $files    = glob($dir . '/*.php') ?: [];
+    $next     = str_pad(count($files) + 1, 3, '0', STR_PAD_LEFT);
+    $filename = "{$next}_create_{$name}.php";
+    $path     = $dir . '/' . $filename;
+
+    if (file_exists($path)) {
+        cliWarn("Migration already exists: {$filename}");
+        return;
+    }
+
+    $template = <<<PHP
+<?php
+
+/**
+ * Migration: create_{$name}
+ * --------------------------------------------------------
+ * Table: {$name}
+ *
+ * Standard columns are pre-filled.
+ * Add your own columns where marked below.
+ * --------------------------------------------------------
+ */
+return [
+
+    'up' => function (PDO \$db) {
+
+        \$db->exec("
+            CREATE TABLE {$name} (
+                id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+
+                -- Core columns
+                name        VARCHAR(255) NOT NULL,
+                created_by  BIGINT UNSIGNED NULL,
+
+                -- TODO: Add your custom columns here
+
+                -- Timestamps
+                created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at  DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+
+                -- Foreign key to users
+                CONSTRAINT fk_{$name}_created_by
+                    FOREIGN KEY (created_by)
+                    REFERENCES users(id)
+                    ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ");
+
+    },
+
+    'down' => function (PDO \$db) {
+
+        \$db->exec("DROP TABLE IF EXISTS {$name}");
+
+    }
+
+];
+PHP;
+
+    file_put_contents($path, $template);
+    cliSuccess("Migration created: build/database/{$filename}");
+}
+
+// ------------------------------------------------------------
+
+function suggestResourceRoutes(string $name, string $className): void
+{
+    echo "\n  📋 Add these routes to routes/web.php:\n";
+    echo "  " . str_repeat('-', 52) . "\n";
+    echo "  \$router->group(['middleware' => ['auth', 'role:admin']], function (\$router) {\n";
+    echo "      \$router->get('/{$name}',              '{$className}@index');\n";
+    echo "      \$router->get('/{$name}/form',         '{$className}@form');\n";
+    echo "      \$router->get('/{$name}/form/{id}',    '{$className}@form');\n";
+    echo "      \$router->post('/{$name}/save',        '{$className}@save');\n";
+    echo "      \$router->post('/{$name}/delete/{id}', '{$className}@delete');\n";
+    echo "  });\n";
+    echo "  " . str_repeat('-', 52) . "\n";
+}
+
+
+// ============================================================
+// CREATE:PAGE
+// ============================================================
+
+/**
+ * Create a single view file using dot notation.
+ * If a matching controller exists, injects a new method into it.
+ *
+ * Usage:
+ *   php stack create:page articles.adminPanel
+ *   php stack create:page dashboard.reports
+ */
+function handleCreatePage(?string $name): void
+{
+    if (!$name) {
+        cliError("Page name is required.");
+        echo "  Usage: php stack create:page {name}\n";
+        echo "  Example: php stack create:page articles.adminPanel\n\n";
+        return;
+    }
+
+    $parts    = explode('.', $name);
+    $method   = array_pop($parts);
+    $segment  = implode('/', $parts);
+    $resource = $parts[0] ?? null;
+
+    $basePath = STACK_ROOT . '/resources/views/app';
+    $fullDir  = $basePath . ($segment ? '/' . $segment : '');
+    $fullPath = $fullDir . '/' . $method . '.php';
+
+    echo "\n";
+
+    // Create directory if needed
+    if (!is_dir($fullDir)) {
+        mkdir($fullDir, 0755, true);
+        cliDir("resources/views/app/{$segment}");
+    }
+
+    // Create view
+    if (file_exists($fullPath)) {
+        cliWarn("View already exists: app/{$name}");
+    } else {
+        $readableMethod = readableTitle($method);
+
+        $viewTemplate = <<<HTML
+<div class="space-y-6">
+
+    <!-- Page Header -->
+    <div>
+        <h1 class="text-2xl font-semibold text-gray-800 dark:text-gray-100">
+            {$readableMethod}
+        </h1>
+        <p class="text-sm text-gray-500 dark:text-gray-400">
+            {$readableMethod} page.
+        </p>
+    </div>
+
+    <!-- Breadcrumbs -->
+    <nav class="text-sm text-gray-500 dark:text-gray-400">
+        <a href="/dashboard" class="hover:underline">Dashboard</a>
+        <span class="mx-1">/</span>
+        <span class="text-gray-700 dark:text-gray-200">{$readableMethod}</span>
+    </nav>
+
+    <!-- Card -->
+    <div class="card">
+        <p class="text-sm text-muted">This is the {$readableMethod} page.</p>
+    </div>
+
+</div>
+HTML;
+
+        file_put_contents($fullPath, $viewTemplate);
+        cliSuccess("View created: resources/views/app/{$name}.php");
+    }
+
+    // Try to find and update matching controller
+    if ($resource) {
+        $controllerName = studlyCase($resource) . 'Controller';
+        $controllerPath = STACK_ROOT . '/app/Controllers/' . $controllerName . '.php';
+
+        if (file_exists($controllerPath)) {
+            injectControllerMethod($controllerPath, $controllerName, $method, $name);
+        } else {
+            cliInfo("No controller found for '{$resource}' — add manually or run create:controller.");
+            echo "\n  Suggested method:\n\n";
+            echo "      public function {$method}()\n";
+            echo "      {\n";
+            echo "          return \$this->render('app.{$name}', [\n";
+            echo "              'title' => '" . readableTitle($method) . "'\n";
+            echo "          ], 'layouts.app');\n";
+            echo "      }\n\n";
+        }
+    }
+
+    // Suggest route
+    $controllerName = studlyCase($resource ?? $method) . 'Controller';
+    $kebab          = camelToKebab($method);
+
+    echo "\n  📋 Suggested route:\n";
+    echo "  \$router->get('/{$resource}/{$kebab}', '{$controllerName}@{$method}');\n\n";
+}
+
+// ------------------------------------------------------------
+
+function injectControllerMethod(string $path, string $controllerName, string $method, string $viewName): void
+{
+    $contents = file_get_contents($path);
+
+    if (strpos($contents, "function {$method}(") !== false) {
+        cliWarn("Method '{$method}' already exists in {$controllerName}");
+        return;
+    }
+
+    $readableMethod = readableTitle($method);
+
+    $newMethod = <<<PHP
+
+    /**
+     * {$readableMethod} page.
+     */
+    public function {$method}()
+    {
+        return \$this->render('app.{$viewName}', [
+            'title' => '{$readableMethod}'
+        ], 'layouts.app');
+    }
+PHP;
+
+    // Insert before the final closing brace of the class
+    $lastBrace = strrpos($contents, '}');
+
+    if ($lastBrace === false) {
+        cliError("Could not parse {$controllerName} — method not injected.");
+        return;
+    }
+
+    $updated = substr($contents, 0, $lastBrace) . $newMethod . "\n}\n";
+
+    file_put_contents($path, $updated);
+    cliSuccess("Method '{$method}' injected into {$controllerName}");
+}
+
+
+// ============================================================
+// CREATE:CONTROLLER
+// ============================================================
+
+/**
+ * Create a standalone controller with a basic index method.
+ *
+ * Usage:
+ *   php stack create:controller reports
+ *   php stack create:controller adminPanel
+ */
+function handleCreateController(?string $name): void
+{
+    if (!$name) {
+        cliError("Controller name is required.");
+        echo "  Usage: php stack create:controller {name}\n\n";
+        return;
+    }
+
+    $className = studlyCase($name) . 'Controller';
+    $path      = STACK_ROOT . '/app/Controllers/' . $className . '.php';
+
+    if (file_exists($path)) {
+        cliWarn("Controller already exists: {$className}");
+        return;
+    }
+
+    $template = <<<PHP
+<?php
+
+namespace Controllers;
+
+use App\Support\Query;
+
+/**
+ * ------------------------------------------------------------
+ * {$className}
+ * ------------------------------------------------------------
+ */
+class {$className} extends BaseController
+{
+    /**
+     * Default index action.
+     */
+    public function index()
+    {
+        return \$this->render('app.{$name}.index', [
+            'title' => '{$className}'
+        ], 'layouts.app');
+    }
+}
+PHP;
+
+    file_put_contents($path, $template);
+    cliSuccess("Controller created: app/Controllers/{$className}.php");
+    echo "\n";
+}

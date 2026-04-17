@@ -1,0 +1,231 @@
+#!/usr/bin/env php
+<?php
+
+/**
+ * ============================================================
+ * StackCTL — Mail Module
+ * ============================================================
+ *
+ * File: /stackcli/stack-mail
+ *
+ * Test and configure SMTP mail settings:
+ *
+ *   php stack email:test -to=you@example.com  Send a test email
+ *   php stack email:config                    Update SMTP config
+ *
+ * ============================================================
+ */
+
+// ------------------------------------------------------------
+// Help mode
+// ------------------------------------------------------------
+if (defined('STACK_HELP_ONLY')) {
+    cliHeader();
+
+    echo "  Email Commands\n";
+    echo "  " . str_repeat('─', 52) . "\n\n";
+
+    echo "  " . cliCommand('php stack email:test -to=you@example.com', 'Send a test email');
+    echo "      If mail is not configured, walks through setup first.\n";
+    echo "      Optional: -subject=\"My Subject\"\n\n";
+
+    echo "  " . cliCommand('php stack email:config', 'Review and update SMTP settings');
+    echo "      Press ENTER to keep the current value.\n\n";
+
+    echo "  " . str_repeat('-', 56) . "\n\n";
+    return;
+}
+
+// ------------------------------------------------------------
+// Command Dispatcher
+// ------------------------------------------------------------
+switch ($command) {
+
+    case 'email:test':
+        handleEmailTest($args);
+        break;
+
+    case 'email:config':
+        handleEmailConfig();
+        break;
+
+    default:
+        cliError("Unknown email command: '{$command}'");
+        echo "  Run 'php stack help email' to see available commands.\n\n";
+        exit(1);
+}
+
+
+// ============================================================
+// EMAIL:TEST
+// ============================================================
+
+/**
+ * Send a test email to verify SMTP configuration.
+ * If config is incomplete, prompts to fill it in first.
+ *
+ * Usage:
+ *   php stack email:test -to=you@example.com
+ *   php stack email:test -to=you@example.com -subject="Hello"
+ */
+function handleEmailTest(array $args): void
+{
+    $options = parseOptions($args);
+
+    $to      = $options['to']      ?? null;
+    $subject = $options['subject'] ?? 'StackCTL Test Email';
+
+    if (!$to) {
+        cliError("Recipient email is required.");
+        echo "  Usage: php stack email:test -to=you@example.com\n\n";
+        return;
+    }
+
+    $config = readConfig('mail');
+
+    // If config is missing or incomplete, run setup first
+    if (mailConfigIncomplete($config)) {
+        echo "\n";
+        cliWarn("Mail configuration is incomplete.");
+        echo "  Let's set it up now.\n\n";
+        $config = promptMailConfig($config);
+        writeConfig('mail', $config);
+        cliSuccess("Mail config saved.");
+    }
+
+    // Ensure PHPMailer is installed
+    if (!packageInstalled('phpmailer/phpmailer')) {
+        echo "\n";
+        cliWarn("PHPMailer is not installed.");
+
+        if (cliConfirm('Install it now?')) {
+            installPackage('phpmailer/phpmailer');
+        } else {
+            cliInfo("Install with: composer require phpmailer/phpmailer");
+            return;
+        }
+    }
+
+    echo "\n  Sending test email to {$to}...\n";
+    sendMail($config, $to, $subject, 'This is a test email from StackCTL. Your mail configuration is working correctly.');
+}
+
+
+// ============================================================
+// EMAIL:CONFIG
+// ============================================================
+
+/**
+ * Review and update SMTP configuration interactively.
+ * Press ENTER to keep the current value for any field.
+ *
+ * Usage:
+ *   php stack email:config
+ */
+function handleEmailConfig(): void
+{
+    echo "\n";
+    cliHeader();
+    echo "  Mail Configuration\n";
+    cliDivider();
+    echo "\n  Press ENTER to keep the current value.\n\n";
+
+    $config = readConfig('mail');
+    $config = promptMailConfig($config);
+
+    if (!cliConfirm('Save changes?')) {
+        cliInfo("Aborted — no changes saved.");
+        echo "\n";
+        return;
+    }
+
+    writeConfig('mail', $config);
+    cliSuccess("Mail configuration saved.");
+
+    if (cliConfirm('Send a test email now?', false)) {
+        $to = cliPrompt('Send test to');
+        sendMail($config, $to, 'StackCTL Test Email', 'Your mail configuration is working correctly.');
+    }
+
+    echo "\n";
+}
+
+
+// ============================================================
+// SHARED MAIL HELPERS
+// ============================================================
+
+/**
+ * Prompt for all SMTP configuration values.
+ * Existing values are shown as defaults.
+ */
+function promptMailConfig(array $current): array
+{
+    $config = [];
+
+    $config['host']       = cliPrompt('SMTP Host',     $current['host']       ?? '');
+    $config['port']       = cliPrompt('SMTP Port',     $current['port']       ?? '587');
+    $config['encryption'] = cliChoice('Encryption', [
+        'tls'  => 'TLS (recommended)',
+        'ssl'  => 'SSL',
+        'none' => 'None',
+    ]);
+    $config['username']   = cliPrompt('SMTP Username', $current['username']   ?? '');
+    $config['password']   = cliPrompt('SMTP Password', '');
+    $config['from_email'] = cliPrompt('From Email',    $current['from_email'] ?? '');
+    $config['from_name']  = cliPrompt('From Name',     $current['from_name']  ?? 'StackCTL');
+
+    return $config;
+}
+
+/**
+ * Check if the mail config is missing required fields.
+ */
+function mailConfigIncomplete(array $config): bool
+{
+    foreach (['host', 'port', 'username', 'password', 'from_email'] as $key) {
+        if (empty($config[$key])) return true;
+    }
+    return false;
+}
+
+/**
+ * Send an email using PHPMailer and the current mail config.
+ */
+function sendMail(array $config, string $to, string $subject, string $body): void
+{
+    $autoload = STACK_ROOT . '/vendor/autoload.php';
+
+    if (!file_exists($autoload)) {
+        cliError("vendor/autoload.php not found. Run 'composer install' first.");
+        return;
+    }
+
+    require_once $autoload;
+
+    try {
+        $mail = new PHPMailer\PHPMailer\PHPMailer(true);
+        $mail->isSMTP();
+        $mail->Host       = $config['host'];
+        $mail->SMTPAuth   = true;
+        $mail->Username   = $config['username'];
+        $mail->Password   = $config['password'];
+        $mail->SMTPSecure = ($config['encryption'] !== 'none') ? $config['encryption'] : '';
+        $mail->Port       = (int) $config['port'];
+
+        $mail->setFrom($config['from_email'], $config['from_name'] ?? 'StackCTL');
+        $mail->addAddress($to);
+        $mail->Subject = $subject;
+        $mail->Body    = $body;
+
+        $mail->send();
+        echo "\n";
+        cliSuccess("Email sent successfully to {$to}");
+        echo "\n";
+
+    } catch (Throwable $e) {
+        echo "\n";
+        cliError("Email failed: " . $e->getMessage());
+        echo "\n  Check your SMTP settings with: php stack email:config\n\n";
+    }
+}

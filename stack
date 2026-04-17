@@ -1,0 +1,170 @@
+#!/usr/bin/env php
+<?php
+
+/**
+ * ============================================================
+ * StackCTL — CLI Entry Point
+ * ============================================================
+ *
+ * File: stack (project root)
+ *
+ * This file is the only entry point for the StackCTL CLI.
+ * It does three things only:
+ *   1. Load shared helpers
+ *   2. Route the command to the correct module
+ *   3. Handle help (global and contextual)
+ *
+ * Modules live in /stackcli/ and are loaded on demand.
+ * Adding a new command group = add a new file in /stackcli/.
+ *
+ * Usage:
+ *   php stack help
+ *   php stack help create
+ *   php stack help db
+ *   php stack init
+ *   php stack create:resource articles
+ *   php stack db:apply
+ *   php stack deploy:makeready
+ *
+ * ============================================================
+ */
+
+// ------------------------------------------------------------
+// Safety Guard — CLI only, never web
+// ------------------------------------------------------------
+if (php_sapi_name() !== 'cli') {
+    exit("StackCTL CLI cannot be run via a web server.\n");
+}
+
+// ------------------------------------------------------------
+// Resolve project root (where stack lives)
+// ------------------------------------------------------------
+define('STACK_ROOT', __DIR__);
+define('STACK_CLI',  __DIR__ . '/stackctl');
+
+// ------------------------------------------------------------
+// Load shared helpers (used by all modules)
+// ------------------------------------------------------------
+require STACK_CLI . '/stack-helpers';
+
+// ------------------------------------------------------------
+// Parse command and arguments
+// ------------------------------------------------------------
+$argv    = $_SERVER['argv'];
+$command = $argv[1] ?? 'help';
+$args    = array_slice($argv, 2);
+
+// ------------------------------------------------------------
+// Command Router
+// ------------------------------------------------------------
+
+// Help — global or contextual
+if ($command === 'help' || $command === '--help' || $command === '-h') {
+    $topic = $args[0] ?? null;
+    handleHelp($topic);
+    exit;
+}
+
+// Route by command prefix or exact match
+$module = match(true) {
+    $command === 'init'                    => 'stack-init',
+    str_starts_with($command, 'create:')   => 'stack-resources',
+    str_starts_with($command, 'db:')       => 'stack-db',
+    str_starts_with($command, 'deploy:')   => 'stack-deploy',
+    str_starts_with($command, 'packages:') => 'stack-packages',
+    str_starts_with($command, 'email:')    => 'stack-mail',
+    default                                => null,
+};
+
+if ($module === null) {
+    cliError("Unknown command: '{$command}'");
+    echo "Run 'php stack help' to see all available commands.\n\n";
+    exit(1);
+}
+
+$modulePath = STACK_CLI . '/' . $module;
+
+if (!file_exists($modulePath)) {
+    cliError("Module not found: {$module}");
+    echo "Expected at: {$modulePath}\n\n";
+    exit(1);
+}
+
+// Load and execute the module
+// Each module receives $command and $args as globals
+require $modulePath;
+
+
+// ============================================================
+// HELP SYSTEM
+// ============================================================
+
+function handleHelp(?string $topic)
+{
+    if ($topic) {
+        // Contextual help — delegate to the module
+        $topicMap = [
+            'create'   => 'stack-resources',
+            'db'       => 'stack-db',
+            'deploy'   => 'stack-deploy',
+            'init'     => 'stack-init',
+            'packages' => 'stack-packages',
+            'email'    => 'stack-mail',
+        ];
+
+        $module = $topicMap[strtolower($topic)] ?? null;
+
+        if ($module && file_exists(STACK_CLI . '/' . $module)) {
+            define('STACK_HELP_ONLY', true);
+            require STACK_CLI . '/' . $module;
+            return;
+        }
+
+        cliError("No help found for topic: '{$topic}'");
+        echo "Available topics: create, db, deploy, init, packages, email\n\n";
+        return;
+    }
+
+    // Global help
+    cliHeader();
+
+    echo cliSection('Initialization');
+    echo cliCommand('php stack init',           'Set up the framework for the first time');
+    echo cliCommand('php stack help {topic}',   'Get help for a specific command group');
+    echo "\n";
+
+    echo cliSection('Scaffolding');
+    echo cliCommand('php stack create:resource {name}',     'Scaffold a full resource (controller, views, migration)');
+    echo cliCommand('php stack create:page {name}',         'Add a view, update the matching controller');
+    echo cliCommand('php stack create:controller {name}',   'Create a standalone controller');
+    echo "\n";
+
+    echo cliSection('Database');
+    echo cliCommand('php stack db:create {name}',    'Create a new migration file');
+    echo cliCommand('php stack db:apply',            'Run all pending migrations');
+    echo cliCommand('php stack db:rollback {file}',  'Roll back a specific migration');
+    echo cliCommand('php stack db:status',           'Show migration status');
+    echo cliCommand('php stack db:describe {table}', 'Show table structure');
+    echo "\n";
+
+    echo cliSection('Deployment');
+    echo cliCommand('php stack deploy:frame',      'Scrub credentials — safe to git push');
+    echo cliCommand('php stack deploy:makeready',  'Package everything for production upload');
+    echo cliCommand('php stack deploy:production', 'Unpack, configure, and launch on the server');
+    echo "\n";
+
+    echo cliSection('Packages');
+    echo cliCommand('php stack packages:status',  'Show installed and missing packages');
+    echo cliCommand('php stack packages:install', 'Install optional packages interactively');
+    echo "\n";
+
+    echo cliSection('Email');
+    echo cliCommand('php stack email:test -to=you@example.com', 'Send a test email');
+    echo cliCommand('php stack email:config',                   'Update SMTP configuration');
+    echo "\n";
+
+    echo str_repeat('-', 56) . "\n";
+    echo "  Tip: php stack help {topic} for detailed usage.\n";
+    echo "  Example: php stack help create\n";
+    echo str_repeat('-', 56) . "\n\n";
+}

@@ -1,0 +1,695 @@
+#!/usr/bin/env php
+<?php
+
+/**
+ * ============================================================
+ * StackCTL — Database Module
+ * ============================================================
+ *
+ * File: /stackcli/stack-db
+ *
+ * Handles all database-related CLI commands:
+ *
+ *   php stack db:create {name}    Create a new migration file
+ *   php stack db:apply            Run all pending migrations
+ *   php stack db:rollback {file}  Roll back a specific migration
+ *   php stack db:status           Show migration status
+ *   php stack db:describe {table} Show table structure
+ *   php stack db:clean            Clean the database (interactive)
+ *
+ * All functions rely on shared helpers from stack-helpers.
+ * Database connection is handled by getDb() in stack-helpers.
+ *
+ * ============================================================
+ */
+
+// ------------------------------------------------------------
+// Help mode — triggered by: php stack help db
+// ------------------------------------------------------------
+if (defined('STACK_HELP_ONLY')) {
+    cliHeader();
+
+    echo "  Database Commands\n";
+    echo "  " . str_repeat('─', 52) . "\n\n";
+
+    echo "  " . cliCommand('php stack db:create {name}', 'Create a new migration file');
+    echo "      Example: php stack db:create create_articles\n\n";
+
+    echo "  " . cliCommand('php stack db:apply', 'Run all pending migrations');
+    echo "      Applies every migration not yet in schema_migrations.\n\n";
+
+    echo "  " . cliCommand('php stack db:rollback {file}', 'Roll back a specific migration');
+    echo "      Example: php stack db:rollback 006_create_articles.php\n";
+    echo "      Runs the 'down' function and removes it from history.\n\n";
+
+    echo "  " . cliCommand('php stack db:status', 'Show migration status');
+    echo "      [✔] = applied   [○] = pending\n\n";
+
+    echo "  " . cliCommand('php stack db:describe {table}', 'Show table column structure');
+    echo "      Example: php stack db:describe users\n\n";
+
+    echo "  " . cliCommand('php stack db:clean', 'Clean the database (interactive)');
+    echo "      Option 1 — Drop all tables\n";
+    echo "      Option 2 — Drop all tables and re-run migrations\n";
+    echo "      Option 3 — Truncate all tables (wipe data, keep structure)\n\n";
+
+    echo "  " . cliCommand('php stack db:refresh {table}', 'Drop and re-run a single migration');
+    echo "      Example: php stack db:refresh users\n\n";
+
+    echo "  " . str_repeat('-', 56) . "\n\n";
+    return;
+}
+
+// ------------------------------------------------------------
+// Command Dispatcher
+// ------------------------------------------------------------
+switch ($command) {
+
+    case 'db:create':
+        handleDbCreate($args[0] ?? null);
+        break;
+
+    case 'db:apply':
+        handleDbApply();
+        break;
+
+    case 'db:rollback':
+        handleDbRollback($args[0] ?? null);
+        break;
+
+    case 'db:status':
+        handleDbStatus();
+        break;
+
+    case 'db:describe':
+        handleDbDescribe($args[0] ?? null);
+        break;
+
+    case 'db:clean':
+        handleDbClean();
+        break;
+
+    case 'db:refresh':
+        handleDbRefresh($args[0] ?? null);
+        break;
+
+    default:
+        cliError("Unknown db command: '{$command}'");
+        echo "  Run 'php stack help db' to see available database commands.\n\n";
+        exit(1);
+}
+
+
+// ============================================================
+// DB:CREATE
+// ============================================================
+
+/**
+ * Create a new migration file in /build/database/.
+ *
+ * Files are numbered sequentially (001, 002, 003...) so they
+ * always run in the correct order when db:apply is called.
+ *
+ * Usage:
+ *   php stack db:create create_articles
+ *   php stack db:create add_status_to_users
+ */
+function handleDbCreate(?string $name): void
+{
+    if (!$name) {
+        cliError("Migration name is required.");
+        echo "  Usage: php stack db:create {name}\n";
+        echo "  Example: php stack db:create create_articles\n\n";
+        return;
+    }
+
+    $dir = STACK_ROOT . '/build/database';
+
+    if (!is_dir($dir)) {
+        mkdir($dir, 0755, true);
+        cliDir('build/database');
+    }
+
+    // Sequential numbering
+    $files    = glob($dir . '/*.php') ?: [];
+    $next     = str_pad(count($files) + 1, 3, '0', STR_PAD_LEFT);
+    $filename = "{$next}_{$name}.php";
+    $path     = $dir . '/' . $filename;
+
+    if (file_exists($path)) {
+        cliWarn("Migration already exists: {$filename}");
+        return;
+    }
+
+    $template = <<<PHP
+<?php
+
+/**
+ * Migration: {$name}
+ * --------------------------------------------------------
+ * up()   → runs when db:apply is called
+ * down() → runs when db:rollback is called
+ *
+ * Add your schema changes in up().
+ * Always reverse them cleanly in down().
+ * --------------------------------------------------------
+ */
+return [
+
+    'up' => function (PDO \$db) {
+
+        \$db->exec("
+            CREATE TABLE {$name} (
+                id         BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+
+                -- TODO: Add your columns here
+                -- name    VARCHAR(255) NOT NULL,
+
+                -- Timestamps
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ");
+
+    },
+
+    'down' => function (PDO \$db) {
+
+        \$db->exec("DROP TABLE IF EXISTS {$name}");
+
+    }
+
+];
+PHP;
+
+    file_put_contents($path, $template);
+    cliSuccess("Migration created: build/database/{$filename}");
+    echo "\n";
+}
+
+
+// ============================================================
+// DB:APPLY
+// ============================================================
+
+/**
+ * Run all pending migrations in sequential order.
+ *
+ * Skips any migration already recorded in schema_migrations.
+ * Safe to run multiple times — already-applied migrations
+ * are never run again.
+ *
+ * Usage:
+ *   php stack db:apply
+ */
+function handleDbApply(): void
+{
+    $db  = getDb();
+    $dir = STACK_ROOT . '/build/database';
+
+    ensureMigrationTable($db);
+
+    $files = glob($dir . '/*.php') ?: [];
+    sort($files);
+
+    if (empty($files)) {
+        cliInfo("No migration files found in build/database/");
+        return;
+    }
+
+    $ran = 0;
+
+    echo "\n";
+
+    foreach ($files as $file) {
+        $name = basename($file);
+
+        if (migrationRan($db, $name)) {
+            echo "  [✔] {$name} (already applied)\n";
+            continue;
+        }
+
+        echo "  [▶] Running: {$name}...\n";
+
+        try {
+            $migration = require $file;
+            $migration['up']($db);
+            markMigration($db, $name);
+            echo "  [✔] Done: {$name}\n";
+            $ran++;
+        } catch (Throwable $e) {
+            cliError("Failed on {$name}:");
+            echo "    " . $e->getMessage() . "\n\n";
+            echo "  Stopping. Fix the error and re-run db:apply.\n\n";
+            exit(1);
+        }
+    }
+
+    echo "\n";
+
+    if ($ran > 0) {
+        cliSuccess("{$ran} migration(s) applied.");
+    } else {
+        cliInfo("Nothing to migrate — all migrations already applied.");
+    }
+
+    echo "\n";
+}
+
+
+// ============================================================
+// DB:ROLLBACK
+// ============================================================
+
+/**
+ * Roll back a specific migration by filename.
+ *
+ * Runs the migration's down() function and removes it from
+ * schema_migrations so it can be re-applied with db:apply.
+ *
+ * Usage:
+ *   php stack db:rollback 006_create_articles.php
+ *   php stack db:rollback 006_create_articles     (.php optional)
+ */
+function handleDbRollback(?string $target): void
+{
+    if (!$target) {
+        cliError("Migration filename is required.");
+        echo "  Usage: php stack db:rollback {filename}\n";
+        echo "  Example: php stack db:rollback 006_create_articles.php\n\n";
+        return;
+    }
+
+    $db  = getDb();
+    $dir = STACK_ROOT . '/build/database';
+    $path = null;
+
+    // --------------------------------------------------
+    // Resolve migration file
+    // --------------------------------------------------
+
+    if (str_ends_with($target, '.php')) {
+        $path = $dir . '/' . $target;
+    } else {
+        $matches = glob($dir . '/*_' . $target . '.php');
+
+        if (empty($matches)) {
+            cliError("Migration not found for: {$target}");
+            echo "  Try running 'php stack db:status' to see available migrations.\n\n";
+            return;
+        }
+
+        if (count($matches) > 1) {
+            cliError("Multiple migrations match '{$target}':");
+            foreach ($matches as $match) {
+                echo "  - " . basename($match) . "\n";
+            }
+            echo "\nPlease be more specific.\n\n";
+            return;
+        }
+
+        $path   = $matches[0];
+        $target = basename($path);
+    }
+
+    // --------------------------------------------------
+    // Validate file exists
+    // --------------------------------------------------
+
+    if (!file_exists($path)) {
+        cliError("Migration file not found: {$target}");
+        echo "  Run 'php stack db:status' to see available migrations.\n\n";
+        return;
+    }
+
+    ensureMigrationTable($db);
+
+    if (!migrationRan($db, $target)) {
+        cliWarn("Migration has not been applied: {$target}");
+        echo "  Nothing to roll back.\n\n";
+        return;
+    }
+
+    echo "\n  Rolling back: {$target}...\n";
+
+    // --------------------------------------------------
+    // Run rollback
+    // --------------------------------------------------
+
+    try {
+        $migration = require $path;
+
+        if (!isset($migration['down']) || !is_callable($migration['down'])) {
+            throw new Exception("Migration missing valid 'down' function.");
+        }
+
+        $migration['down']($db);
+
+        $stmt = $db->prepare("DELETE FROM schema_migrations WHERE migration = ?");
+        $stmt->execute([$target]);
+
+        cliSuccess("Rolled back: {$target}");
+        echo "\n";
+
+    } catch (Throwable $e) {
+        cliError("Rollback failed:");
+        echo "    " . $e->getMessage() . "\n\n";
+        exit(1);
+    }
+}
+
+
+// ============================================================
+// DB:STATUS
+// ============================================================
+
+/**
+ * Show the applied/pending status of all migration files.
+ *
+ * [✔] = applied
+ * [○] = pending (not yet run)
+ *
+ * Usage:
+ *   php stack db:status
+ */
+function handleDbStatus(): void
+{
+    $db  = getDb();
+    $dir = STACK_ROOT . '/build/database';
+
+    ensureMigrationTable($db);
+
+    $files = glob($dir . '/*.php') ?: [];
+    sort($files);
+
+    if (empty($files)) {
+        cliInfo("No migration files found in build/database/");
+        return;
+    }
+
+    echo "\n  Migration Status\n";
+    echo "  " . str_repeat('-', 48) . "\n";
+
+    $applied = 0;
+    $pending = 0;
+
+    foreach ($files as $file) {
+        $name = basename($file);
+
+        if (migrationRan($db, $name)) {
+            echo "  [✔] {$name}\n";
+            $applied++;
+        } else {
+            echo "  [○] {$name}\n";
+            $pending++;
+        }
+    }
+
+    echo "  " . str_repeat('-', 48) . "\n";
+    echo "  {$applied} applied  •  {$pending} pending\n\n";
+}
+
+
+// ============================================================
+// DB:DESCRIBE
+// ============================================================
+
+/**
+ * Show the column structure of a database table.
+ *
+ * Useful for quickly checking what columns exist without
+ * opening a database client.
+ *
+ * Usage:
+ *   php stack db:describe users
+ *   php stack db:describe articles
+ */
+function handleDbDescribe(?string $table): void
+{
+    if (!$table) {
+        cliError("Table name is required.");
+        echo "  Usage: php stack db:describe {table}\n\n";
+        return;
+    }
+
+    $db = getDb();
+
+    try {
+        $stmt    = $db->query("DESCRIBE `{$table}`");
+        $columns = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        if (!$columns) {
+            cliWarn("Table '{$table}' not found or has no columns.");
+            return;
+        }
+
+        echo "\n  Table: {$table}\n";
+        echo "  " . str_repeat('-', 68) . "\n";
+        printf("  %-20s %-20s %-6s %-8s %-12s\n", 'Field', 'Type', 'Null', 'Key', 'Default');
+        echo "  " . str_repeat('-', 68) . "\n";
+
+        foreach ($columns as $col) {
+            printf(
+                    "  %-20s %-20s %-6s %-8s %-12s\n",
+                    $col['Field'],
+                    $col['Type'],
+                    $col['Null'],
+                    $col['Key'],
+                    $col['Default'] ?? 'NULL'
+            );
+        }
+
+        echo "  " . str_repeat('-', 68) . "\n\n";
+
+    } catch (Throwable $e) {
+        cliError("Could not describe table '{$table}':");
+        echo "    " . $e->getMessage() . "\n\n";
+    }
+}
+
+
+// ============================================================
+// DB:CLEAN
+// ============================================================
+
+/**
+ * Interactively clean the database.
+ *
+ * Three options:
+ *   1 — Drop all tables (full wipe, schema gone)
+ *   2 — Drop all tables and re-run all migrations (fresh slate)
+ *   3 — Truncate all tables (wipe data, keep structure)
+ *
+ * Always prompts for confirmation before doing anything
+ * destructive. Safe to cancel at any point.
+ *
+ * Usage:
+ *   php stack db:clean
+ */
+function handleDbClean(): void
+{
+    cliHeader();
+
+    echo "  Database Clean\n";
+    echo "  " . str_repeat('─', 52) . "\n\n";
+    echo "  What would you like to do?\n\n";
+    echo "    1  Drop all tables\n";
+    echo "    2  Drop all tables and re-run migrations\n";
+    echo "    3  Truncate all tables (wipe data, keep structure)\n\n";
+
+    echo "  Choice [1/2/3]: ";
+    $choice = trim(fgets(STDIN));
+
+    if (!in_array($choice, ['1', '2', '3'])) {
+        cliError("Invalid choice. Aborting.");
+        return;
+    }
+
+    $labels = [
+            '1' => 'Drop all tables',
+            '2' => 'Drop all tables and re-run migrations',
+            '3' => 'Truncate all tables (wipe data, keep structure)',
+    ];
+
+    echo "\n";
+    cliWarn("This will: " . $labels[$choice]);
+
+    if (!cliConfirm('Are you sure? This cannot be undone.', false)) {
+        echo "\n  Aborted. Nothing was changed.\n\n";
+        return;
+    }
+
+    echo "\n";
+
+    $db = getDb();
+
+    // Disable FK checks so drops/truncates don't fail on constraints
+    $db->exec("SET FOREIGN_KEY_CHECKS = 0");
+
+    try {
+
+        $tables = getAllTables($db);
+
+        if (empty($tables)) {
+            cliInfo("No tables found in the database.");
+            $db->exec("SET FOREIGN_KEY_CHECKS = 1");
+            return;
+        }
+
+        if ($choice === '1' || $choice === '2') {
+
+            // Drop every table
+            foreach ($tables as $table) {
+                $db->exec("DROP TABLE IF EXISTS `{$table}`");
+                echo "  [✔] Dropped: {$table}\n";
+            }
+
+            echo "\n";
+            cliSuccess("All tables dropped.");
+
+            if ($choice === '2') {
+                echo "\n";
+                $db->exec("SET FOREIGN_KEY_CHECKS = 1");
+                handleDbApply();
+                return;
+            }
+
+        } elseif ($choice === '3') {
+
+            // Truncate every table
+            foreach ($tables as $table) {
+                $db->exec("TRUNCATE TABLE `{$table}`");
+                echo "  [✔] Truncated: {$table}\n";
+            }
+
+            echo "\n";
+            cliSuccess("All tables truncated. Structure preserved.");
+        }
+
+    } catch (Throwable $e) {
+        cliError("Clean failed: " . $e->getMessage());
+        exit(1);
+    } finally {
+        $db->exec("SET FOREIGN_KEY_CHECKS = 1");
+    }
+
+    echo "\n";
+}
+
+// ============================================================
+// DB:REFRESH
+// ============================================================
+
+/**
+ * Drop and re-run a single migration by table name.
+ *
+ * Drops the table, removes it from schema_migrations,
+ * then re-runs just that migration file fresh.
+ *
+ * Usage:
+ *   php stack db:refresh users
+ *   php stack db:refresh create_docs
+ */
+function handleDbRefresh(?string $table): void
+{
+    if (!$table) {
+        cliError("Table name is required.");
+        echo "  Usage: php stack db:refresh {table}\n";
+        echo "  Example: php stack db:refresh users\n\n";
+        return;
+    }
+
+    $db  = getDb();
+    $dir = STACK_ROOT . '/build/database';
+
+    ensureMigrationTable($db);
+
+    // --------------------------------------------------
+    // Find matching migration file
+    // --------------------------------------------------
+
+    $matches = glob($dir . '/*' . $table . '*.php');
+
+    if (empty($matches)) {
+        cliError("No migration file found matching: {$table}");
+        echo "  Run 'php stack db:status' to see available migrations.\n\n";
+        return;
+    }
+
+    if (count($matches) > 1) {
+        cliError("Multiple migrations match '{$table}':");
+        foreach ($matches as $match) {
+            echo "  - " . basename($match) . "\n";
+        }
+        echo "\n  Be more specific.\n\n";
+        return;
+    }
+
+    $path     = $matches[0];
+    $filename = basename($path);
+
+    // --------------------------------------------------
+    // Confirm
+    // --------------------------------------------------
+
+    echo "\n";
+    cliWarn("This will drop table '{$table}' and re-run: {$filename}");
+
+    if (!cliConfirm('Are you sure? All data in this table will be lost.', false)) {
+        echo "\n  Aborted. Nothing was changed.\n\n";
+        return;
+    }
+
+    echo "\n";
+
+    // --------------------------------------------------
+    // Drop table + clear migration record
+    // --------------------------------------------------
+
+    $db->exec("SET FOREIGN_KEY_CHECKS = 0");
+
+    try {
+
+        $db->exec("DROP TABLE IF EXISTS `{$table}`");
+        echo "  [✔] Dropped: {$table}\n";
+
+        $stmt = $db->prepare("DELETE FROM schema_migrations WHERE migration = ?");
+        $stmt->execute([$filename]);
+        echo "  [✔] Cleared from schema_migrations\n\n";
+
+        // --------------------------------------------------
+        // Re-run the migration
+        // --------------------------------------------------
+
+        echo "  [▶] Running: {$filename}...\n";
+
+        $migration = require $path;
+
+        if (!isset($migration['up']) || !is_callable($migration['up'])) {
+            throw new Exception("Migration missing valid 'up' function.");
+        }
+
+        $migration['up']($db);
+        markMigration($db, $filename);
+
+        echo "  [✔] Done: {$filename}\n\n";
+        cliSuccess("'{$table}' refreshed successfully.");
+
+    } catch (Throwable $e) {
+        cliError("Refresh failed: " . $e->getMessage());
+        exit(1);
+    } finally {
+        $db->exec("SET FOREIGN_KEY_CHECKS = 1");
+    }
+
+    echo "\n";
+}
+
+/**
+ * Get all table names in the current database.
+ */
+function getAllTables(PDO $db): array
+{
+    $stmt = $db->query("SHOW TABLES");
+    return $stmt->fetchAll(PDO::FETCH_COLUMN) ?: [];
+}
