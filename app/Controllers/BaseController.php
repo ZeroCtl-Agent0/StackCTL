@@ -24,7 +24,7 @@ use Core\View;
 
 class BaseController
 {
-    protected function view($view, $data = [], $layout = 'layouts.public')
+    protected function render(string $view, array $data = [], string $layout = 'layouts.public')
     {
         return View::render($view, $data, $layout);
     }

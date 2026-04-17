@@ -46,6 +46,16 @@ use RuntimeException;
  * │  Query::commit();                              // persist all writes    │
  * │  Query::rollback();                            // undo all writes       │
  * │                                                                         │
+ * │  PAGINATION                                                             │
+ * │  ──────────────────────────────────────────────────────────────────    │
+ * │  Query::table('articles')->paginate(15);       // 15 per page          │
+ * │  $results->data        // the records                                  │
+ * │  $results->total       // total record count                           │
+ * │  $results->perPage     // records per page                             │
+ * │  $results->currentPage // current page number                          │
+ * │  $results->lastPage    // total pages                                  │
+ * │  $results->hasNext     // bool                                         │
+ * │  $results->hasPrev     // bool                                         │
  * └─────────────────────────────────────────────────────────────────────────┘
  */
 class Query
@@ -404,6 +414,48 @@ class Query
         return (int) ($result->aggregate ?? 0);
     }
 
+    /**
+     * Paginate results — returns a pagination object instead of a plain array.
+     *
+     * Reads the current page from ?page= in the URL.
+     * Automatically applies LIMIT and OFFSET based on page and perPage.
+     *
+     * Usage:
+     *   $results = Query::table('articles')
+     *       ->orderBy('created_at', 'DESC')
+     *       ->paginate(15);
+     *
+     *   // In your view:
+     *   foreach ($results->data as $article) { ... }
+     *   <?= paginate($results) ?>
+     *
+     * @param  int  $perPage  Records per page. Defaults to 15.
+     * @return object         Pagination object with data and metadata.
+     */
+    public function paginate(int $perPage = 15): object
+    {
+        $currentPage = max(1, (int)($_GET['page'] ?? 1));
+        $offset      = ($currentPage - 1) * $perPage;
+
+        // Get total count before applying limit/offset
+        $total    = $this->count();
+        $lastPage = (int) ceil($total / $perPage);
+
+        // Fetch the page of results
+        $this->limitCount  = $perPage;
+        $this->offsetCount = $offset;
+        $data              = $this->get();
+
+        return (object) [
+            'data'        => $data,
+            'total'       => $total,
+            'perPage'     => $perPage,
+            'currentPage' => $currentPage,
+            'lastPage'    => max(1, $lastPage),
+            'hasNext'     => $currentPage < $lastPage,
+            'hasPrev'     => $currentPage > 1,
+        ];
+    }
 
     // ─────────────────────────────────────────────────────────────────────
     // Write Operations
@@ -580,6 +632,7 @@ class Query
     {
         $this->bindings = [];
 
+        $this->buildAliases(); // pre-generate before columns and joins
         $columns = $this->buildColumns();
         $joins   = $this->buildJoins();
         $where   = $this->buildWhere();
@@ -595,6 +648,13 @@ class Query
      *
      * @return string  Comma-separated column expressions.
      */
+    protected function buildAliases(): void
+    {
+        foreach ($this->relations as $index => $rel) {
+            $joinTable = $rel['type'] === 'user' ? 'users' : $rel['relTable'];
+            $this->relations[$index]['joinAlias'] = "{$joinTable}_{$index}";
+        }
+    }
     protected function buildColumns(): string
     {
         $cols = array_map(
@@ -603,12 +663,11 @@ class Query
         );
 
         foreach ($this->relations as $rel) {
-            // Full row (*) is resolved post-fetch — skip here
             if ($rel['field'] === '*') continue;
 
-            $joinTable = $rel['type'] === 'user' ? 'users' : $rel['relTable'];
-            $alias     = "{$rel['column']}_{$rel['field']}";
-            $cols[]    = "`{$joinTable}`.`{$rel['field']}` AS `{$alias}`";
+            $alias  = $rel['joinAlias'];
+            $colAs  = "{$rel['column']}_{$rel['field']}";
+            $cols[] = "`{$alias}`.`{$rel['field']}` AS `{$colAs}`";
         }
 
         return implode(', ', $cols);

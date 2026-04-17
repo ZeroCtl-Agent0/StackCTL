@@ -156,7 +156,7 @@ class {$className} extends BaseController
             ->orderBy('created_at', 'DESC')
             ->get();
 
-        return \$this->view('app.{$name}.index', [
+        return \$this->render('app.{$name}.index', [
             'title'   => '{$title}',
             '{$name}' => \${$name},
         ], 'layouts.app');
@@ -172,7 +172,7 @@ class {$className} extends BaseController
             ? Query::table('{$name}')->find((int)\$id)
             : null;
 
-        return \$this->view('app.{$name}.form', [
+        return \$this->render('app.{$name}.form', [
             'title'       => \$id ? 'Edit {$title}' : 'New {$title}',
             '{$singular}' => \${$singular},
         ], 'layouts.app');
@@ -513,7 +513,7 @@ function suggestResourceRoutes(string $name, string $className): void
 {
     echo "\n  📋 Add these routes to routes/web.php:\n";
     echo "  " . str_repeat('-', 52) . "\n";
-    echo "  \$router->group('auth', function (\$router) {\n";
+    echo "  \$router->group(['middleware' => ['auth', 'role:admin']], function (\$router) {\n";
     echo "      \$router->get('/{$name}',              '{$className}@index');\n";
     echo "      \$router->get('/{$name}/form',         '{$className}@form');\n";
     echo "      \$router->get('/{$name}/form/{id}',    '{$className}@form');\n";
@@ -612,7 +612,7 @@ HTML;
             echo "\n  Suggested method:\n\n";
             echo "      public function {$method}()\n";
             echo "      {\n";
-            echo "          return \$this->view('app.{$name}', [\n";
+            echo "          return \$this->render('app.{$name}', [\n";
             echo "              'title' => '" . readableTitle($method) . "'\n";
             echo "          ], 'layouts.app');\n";
             echo "      }\n\n";
@@ -647,7 +647,7 @@ function injectControllerMethod(string $path, string $controllerName, string $me
      */
     public function {$method}()
     {
-        return \$this->view('app.{$viewName}', [
+        return \$this->render('app.{$viewName}', [
             'title' => '{$readableMethod}'
         ], 'layouts.app');
     }
@@ -714,7 +714,7 @@ class {$className} extends BaseController
      */
     public function index()
     {
-        return \$this->view('app.{$name}.index', [
+        return \$this->render('app.{$name}.index', [
             'title' => '{$className}'
         ], 'layouts.app');
     }

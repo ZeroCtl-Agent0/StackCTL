@@ -1,4 +1,4 @@
-<nav class="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+<nav class="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 sticky top-0 z-50">
 
     <div class="px-8 lg:px-10 px-6 py-4 flex justify-between items-center">
 
@@ -39,12 +39,12 @@
 
                         <!-- Avatar -->
                         <div class="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center text-sm font-semibold">
-                            <?= initials(auth('name') ?? 'U') ?>
+                            <?= initials(auth('name') ?? 'CTL') ?>
                         </div>
 
                         <!-- Name -->
                         <span>
-                            <?= e(auth('name') ?? 'User') ?>
+                            <?= e(user('display_name') ?? 'User') ?>
                         </span>
 
                     </button>

@@ -4,14 +4,13 @@
 
         <!-- Copyright -->
         <div class="mb-2">
-            © <?= date('Y') ?> StackCTL
+            © <?= date('Y') ?> StackCTL · Built with StackCTL Framework
         </div>
 
         <!-- Links -->
         <div class="flex justify-center gap-4">
 
             <a href="https://stackctl.org/docs"
-               target="_blank"
                class="hover:text-blue-600">
                 Docs
             </a>
@@ -22,7 +21,7 @@
                 GitHub
             </a>
 
-            <a href="/about"
+            <a href="/"
                class="hover:text-blue-600">
                 About
             </a>

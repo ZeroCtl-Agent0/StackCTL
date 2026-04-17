@@ -10,7 +10,7 @@ class ProfileController extends BaseController
 {
     public function index()
     {
-        return $this->view('app.profile', [
+        return $this->render('app.profile', [
             'title' => 'My Profile',
             'user'  => auth()
         ], 'layouts.app');

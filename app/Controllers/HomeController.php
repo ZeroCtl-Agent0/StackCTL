@@ -6,7 +6,7 @@ class HomeController extends BaseController
 {
     public function index()
     {
-        return $this->view('welcome', [
+        return $this->render('welcome', [
             'title' => 'Home Page'
         ]);
     }

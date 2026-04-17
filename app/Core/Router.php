@@ -159,6 +159,24 @@ class Router
             if (!is_auth()) {
                 redirect('/login');
             }
+
+            /**
+             * redirect — Immediately redirects to another URI.
+             * Used internally by $router->redirect().
+             *
+             * Usage:
+             *   $router->redirect('/old', '/new');
+             *   $router->redirect('/old', '/new', 301);
+             */
+            $this->middlewares['redirect'] = function (string $params) {
+                $parts  = explode(',', $params);
+                $to     = $parts[0];
+                $status = isset($parts[1]) ? (int)$parts[1] : 302;
+
+                http_response_code($status);
+                header("Location: {$to}");
+                exit;
+            };
         };
 
         /**
@@ -486,12 +504,30 @@ class Router
     }
 
     /**
+     * Register a redirect route.
+     *
+     * Usage:
+     *   $router->redirect('/doc', '/docs');
+     *   $router->redirect('/old', '/new', 301);
+     *
+     * @param  string  $from    The URI to redirect from.
+     * @param  string  $to      The URI to redirect to.
+     * @param  int     $status  HTTP status code. Defaults to 302.
+     */
+    public function redirect(string $from, string $to, int $status = 302): void
+    {
+        $this->addRoute('GET', $from, '__redirect__')->middleware("redirect:{$to},{$status}");
+    }
+
+
+
+    /**
      * Run all middleware for the matched route.
      *
      * Middleware names can carry parameters after a colon:
-     *   'role:admin'       → calls middlewares['role']('admin')
-     *   'role:admin,editor' → calls middlewares['role']('admin,editor')
-     *   'can:edit,article' → calls middlewares['can']('edit', 'article')
+     *   'role:admin'           → calls middlewares['role']('admin')
+     *   'role:admin,editor'    → calls middlewares['role']('admin,editor') — role handles comma parsing
+     *   'can:edit,article'     → calls middlewares['can']('edit,article')  — can handles comma parsing
      *
      * @param  array  $middleware  List of middleware names to run.
      */
@@ -501,15 +537,12 @@ class Router
             $name   = $mw;
             $params = [];
 
-            // Split 'role:admin,editor' into name='role', params=['admin,editor']
-            // Split 'can:edit,article' into name='can', params=['edit','article']
             if (str_contains($mw, ':')) {
                 [$name, $paramString] = explode(':', $mw, 2);
-                $params = explode(',', $paramString);
+                $params = [$paramString]; // pass whole string, middleware handles its own parsing
             }
 
             if (!isset($this->middlewares[$name])) {
-                // Unknown middleware — fail loudly in local, silently in production
                 if (config('app.env') === 'local') {
                     throw new \RuntimeException(
                         "Middleware '{$name}' is not defined. " .
@@ -531,6 +564,9 @@ class Router
      */
     protected function runAction(string $action, array $params = []): void
     {
+        // Internal redirect routes never reach action
+        if ($action === '__redirect__') return;
+
         [$controllerName, $method] = explode('@', $action);
 
         $class = "Controllers\\{$controllerName}";

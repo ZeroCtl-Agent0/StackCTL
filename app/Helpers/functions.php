@@ -521,9 +521,16 @@ function has_role(string|array $roles): bool
  * @param  string  $resource  The resource type (article, user...).
  * @return bool               True if the user is permitted.
  */
-function can(string $action, string $resource): bool
+
+function can(string $action, string $resource = ''): bool
 {
     if (!is_auth()) return false;
+
+    // Role check shortcut — can('role', 'admin') or can('role', 'admin,developer')
+    if ($action === 'role') {
+        $allowed = array_map('trim', explode(',', $resource));
+        return in_array(user('role'), $allowed, true);
+    }
 
     $role        = user('role');
     $permissions = config("auth.permissions.{$action}.{$resource}") ?? [];
@@ -625,4 +632,64 @@ function generate_slug(string $value, string $table, string $column = 'slug'): s
         $slug = $base . '-' . $i;
         $i++;
     }
+}
+
+// Side Nav Link Active helper
+function is_active(string $path, bool $strict = true): string
+{
+    $uri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+    $match = $strict ? $uri === $path : str_starts_with($uri, $path);
+    return $match ? 'bg-gray-100 dark:bg-gray-700 font-semibold' : '';
+}
+
+
+/**
+ * Render pagination links for a paginate() result.
+ *
+ * Usage:
+ *   <?= paginate($results) ?>
+ *
+ * @param  object  $pagination  Result from Query::paginate()
+ * @param  string  $class       Optional extra classes on the wrapper
+ * @return string               HTML pagination links
+ */
+function paginate(object $pagination, string $class = ''): string
+{
+    if ($pagination->lastPage <= 1) return '';
+
+    $current = $pagination->currentPage;
+    $last    = $pagination->lastPage;
+    $html    = "<div class=\"flex items-center gap-2 text-sm {$class}\">";
+
+    // Previous
+    if ($pagination->hasPrev) {
+        $html .= "<a href=\"?page=" . ($current - 1) . "\" class=\"btn btn-secondary\">
+                    &larr; Prev
+                  </a>";
+    } else {
+        $html .= "<span class=\"btn btn-secondary opacity-40 cursor-not-allowed\">&larr; Prev</span>";
+    }
+
+    // Page numbers
+    for ($i = 1; $i <= $last; $i++) {
+        if ($i === $current) {
+            $html .= "<span class=\"btn btn-primary\">{$i}</span>";
+        } elseif ($i === 1 || $i === $last || abs($i - $current) <= 2) {
+            $html .= "<a href=\"?page={$i}\" class=\"btn btn-secondary\">{$i}</a>";
+        } elseif (abs($i - $current) === 3) {
+            $html .= "<span class=\"text-muted px-1\">...</span>";
+        }
+    }
+
+    // Next
+    if ($pagination->hasNext) {
+        $html .= "<a href=\"?page=" . ($current + 1) . "\" class=\"btn btn-secondary\">
+                    Next &rarr;
+                  </a>";
+    } else {
+        $html .= "<span class=\"btn btn-secondary opacity-40 cursor-not-allowed\">Next &rarr;</span>";
+    }
+
+    $html .= "</div>";
+    return $html;
 }

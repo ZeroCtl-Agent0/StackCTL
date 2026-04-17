@@ -53,6 +53,9 @@ if (defined('STACK_HELP_ONLY')) {
     echo "      Option 2 — Drop all tables and re-run migrations\n";
     echo "      Option 3 — Truncate all tables (wipe data, keep structure)\n\n";
 
+    echo "  " . cliCommand('php stack db:refresh {table}', 'Drop and re-run a single migration');
+    echo "      Example: php stack db:refresh users\n\n";
+
     echo "  " . str_repeat('-', 56) . "\n\n";
     return;
 }
@@ -84,6 +87,10 @@ switch ($command) {
 
     case 'db:clean':
         handleDbClean();
+        break;
+
+    case 'db:refresh':
+        handleDbRefresh($args[0] ?? null);
         break;
 
     default:
@@ -561,6 +568,115 @@ function handleDbClean(): void
 
     } catch (Throwable $e) {
         cliError("Clean failed: " . $e->getMessage());
+        exit(1);
+    } finally {
+        $db->exec("SET FOREIGN_KEY_CHECKS = 1");
+    }
+
+    echo "\n";
+}
+
+// ============================================================
+// DB:REFRESH
+// ============================================================
+
+/**
+ * Drop and re-run a single migration by table name.
+ *
+ * Drops the table, removes it from schema_migrations,
+ * then re-runs just that migration file fresh.
+ *
+ * Usage:
+ *   php stack db:refresh users
+ *   php stack db:refresh create_docs
+ */
+function handleDbRefresh(?string $table): void
+{
+    if (!$table) {
+        cliError("Table name is required.");
+        echo "  Usage: php stack db:refresh {table}\n";
+        echo "  Example: php stack db:refresh users\n\n";
+        return;
+    }
+
+    $db  = getDb();
+    $dir = STACK_ROOT . '/build/database';
+
+    ensureMigrationTable($db);
+
+    // --------------------------------------------------
+    // Find matching migration file
+    // --------------------------------------------------
+
+    $matches = glob($dir . '/*' . $table . '*.php');
+
+    if (empty($matches)) {
+        cliError("No migration file found matching: {$table}");
+        echo "  Run 'php stack db:status' to see available migrations.\n\n";
+        return;
+    }
+
+    if (count($matches) > 1) {
+        cliError("Multiple migrations match '{$table}':");
+        foreach ($matches as $match) {
+            echo "  - " . basename($match) . "\n";
+        }
+        echo "\n  Be more specific.\n\n";
+        return;
+    }
+
+    $path     = $matches[0];
+    $filename = basename($path);
+
+    // --------------------------------------------------
+    // Confirm
+    // --------------------------------------------------
+
+    echo "\n";
+    cliWarn("This will drop table '{$table}' and re-run: {$filename}");
+
+    if (!cliConfirm('Are you sure? All data in this table will be lost.', false)) {
+        echo "\n  Aborted. Nothing was changed.\n\n";
+        return;
+    }
+
+    echo "\n";
+
+    // --------------------------------------------------
+    // Drop table + clear migration record
+    // --------------------------------------------------
+
+    $db->exec("SET FOREIGN_KEY_CHECKS = 0");
+
+    try {
+
+        $db->exec("DROP TABLE IF EXISTS `{$table}`");
+        echo "  [✔] Dropped: {$table}\n";
+
+        $stmt = $db->prepare("DELETE FROM schema_migrations WHERE migration = ?");
+        $stmt->execute([$filename]);
+        echo "  [✔] Cleared from schema_migrations\n\n";
+
+        // --------------------------------------------------
+        // Re-run the migration
+        // --------------------------------------------------
+
+        echo "  [▶] Running: {$filename}...\n";
+
+        $migration = require $path;
+
+        if (!isset($migration['up']) || !is_callable($migration['up'])) {
+            throw new Exception("Migration missing valid 'up' function.");
+        }
+
+        $migration['up']($db);
+        markMigration($db, $filename);
+
+        echo "  [✔] Done: {$filename}\n\n";
+        cliSuccess("'{$table}' refreshed successfully.");
+
+    } catch (Throwable $e) {
+        cliError("Refresh failed: " . $e->getMessage());
         exit(1);
     } finally {
         $db->exec("SET FOREIGN_KEY_CHECKS = 1");

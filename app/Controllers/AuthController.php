@@ -35,7 +35,7 @@ class AuthController extends BaseController
             return redirect('/login');
         }
 
-        return $this->view('auth/register', [
+        return $this->render('auth/register', [
             'title' => 'Register'
         ]);
     }
@@ -129,7 +129,7 @@ class AuthController extends BaseController
 
     public function showLogin()
     {
-        return $this->view('auth/login', [
+        return $this->render('auth/login', [
             'title' => 'Login'
         ]);
     }
@@ -286,7 +286,7 @@ class AuthController extends BaseController
 
     public function showForgot()
     {
-        return $this->view('auth/forgot', [
+        return $this->render('auth/forgot', [
             'title' => 'Forgot Password'
         ]);
     }
@@ -363,7 +363,7 @@ class AuthController extends BaseController
             return redirect('/forgot');
         }
 
-        return $this->view('auth/reset', [
+        return $this->render('auth/reset', [
             'title' => 'Reset Password',
             'token' => $token,
         ]);
@@ -480,7 +480,7 @@ class AuthController extends BaseController
             ->where('id', $pending['method_id'])
             ->first();
 
-        return $this->view('auth/otp', [
+        return $this->render('auth/otp', [
             'method' => $method?->type ?? 'email',
         ]);
     }

@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title><?= e($title ?? 'StackCTL') ?></title>
+    <title><?= 'StackCTL -'.e($title ?? 'StackCTL') ?></title>
 
     <!-- Theme Init (prevent flash) -->
     <script>
@@ -22,6 +22,8 @@
             }
         })();
     </script>
+    <!-- Font Awesome CDN - Free -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
 
     <!-- Tailwind (dev CDN) -->
     <?php if (config('app.ui.tailwind_cdn')): ?>
@@ -72,6 +74,22 @@ $flashes = get_flash_all();
     <?php require __DIR__ . '/partials/footer.php'; ?>
 
 </div>
+<!-- Datatables CDN -->
+<link rel="stylesheet" href="https://cdn.datatables.net/1.13.6/css/jquery.dataTables.min.css">
+<script src="https://code.jquery.com/jquery-3.7.0.min.js"></script>
+<script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
+
+<!-- Example usage in view page:
+<script>
+    document.addEventListener('DOMContentLoaded', () => {
+        $('#{table_id}]').DataTable();
+    });
+</script>
+-->
+
+
+<!-- TinyMCE LOADER -->
+<script src="/public/assets/js/tinymce/tinymce.min.js"></script>
 
 <!-- Theme Controller -->
 <script>
@@ -82,6 +100,20 @@ $flashes = get_flash_all();
         window.Theme = {
             get() {
                 return localStorage.getItem('theme') || 'system';
+            },
+            isDark() {
+                const theme = this.get();
+                return theme === 'dark' ||
+                    (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+            },
+            getTinyMCEConfig() {
+                return this.isDark() ? {
+                    skin: 'oxide-dark',
+                    content_css: 'dark'
+                } : {
+                    skin: 'oxide',
+                    content_css: 'default'
+                };
             },
             set(theme) {
                 localStorage.setItem('theme', theme);
@@ -116,7 +148,6 @@ $flashes = get_flash_all();
                         theme === 'light' ? '☀️' :
                             '🖥️';
             },
-
             init() {
                 const theme = this.get();
                 this.apply(theme);
@@ -129,6 +160,9 @@ $flashes = get_flash_all();
                     });
 
                 button?.addEventListener('click', () => this.cycle());
+
+                // Fire theme:ready so other scripts know Theme is initialized
+                document.dispatchEvent(new Event('theme:ready'));
             },
             updateButtons(theme) {
                 document.querySelectorAll('[data-theme]').forEach(btn => {
@@ -175,6 +209,35 @@ $flashes = get_flash_all();
         });
     });
 </script>
-<script src="/public/assets/js/tinymce/tinymce.min.js"></script>
+<!-- TINY MCE USE EXAMPLE
+    If you don't add GPL license, it will not load, unless you have tiny paid version, use that.
+
+    -> add this script to the view page you want tiny to load on, with the id of the textarea or use selector 'textarea' to select all text areas
+    <script>
+    document.addEventListener('theme:ready', () => {
+        tinymce.init({
+            selector: '#article', // or 'textarea'
+            height: 500,
+            menubar: false,
+            license_key: 'gpl',
+            branding: false,
+            promotion: false,
+
+            ...Theme.getTinyMCEConfig(),
+
+            plugins: 'link image lists table codesample',
+            toolbar: `
+                undo redo |
+                formatselect |
+                bold italic underline |
+                bullist numlist |
+                blockquote |
+                codesample |
+                link image
+            `
+        });
+    });
+</script>
+    -->
 </body>
 </html>

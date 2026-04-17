@@ -6,14 +6,14 @@ class ErrorController extends BaseController
 {
     public function notFound()
     {
-        return $this->view('errors.404', [
+        return $this->render('errors.404', [
             'title' => 'Page Not Found'
         ], null);
     }
 
     public function forbidden($reason = null)
     {
-        return $this->view('errors.403', [
+        return $this->render('errors.403', [
             'title'  => 'Access Denied',
             'reason' => $reason
         ], null);
@@ -21,7 +21,7 @@ class ErrorController extends BaseController
 
     public function serverError($exception = null)
     {
-        return $this->view('errors.500', [
+        return $this->render('errors.500', [
             'title'     => 'Server Error',
             'exception' => $exception
         ], null);

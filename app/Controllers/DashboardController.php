@@ -6,7 +6,7 @@ class DashboardController extends BaseController
 {
     public function index()
     {
-        return $this->view('app.dashboard', [
+        return $this->render('app.dashboard', [
             'title' => 'Dashboard'
         ], 'layouts.app');
     }
