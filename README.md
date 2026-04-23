@@ -19,6 +19,14 @@ It is designed to be simple to learn, fast to build with, and easy to debug.
 
 ---
 
+## 💬 Community
+
+Chat with us on Matrix — no account required if you have any Matrix client.
+
+[![Matrix](https://img.shields.io/matrix/stackctl-general:zeroctl.com?server_fqdn=matrix.zeroctl.com&label=Matrix&logo=matrix)](https://chat.zeroctl.com/#/room/#stackctl-general:zeroctl.com)
+
+---
+
 ## 📚 Documentation
 
 Full documentation is available at:
